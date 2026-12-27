@@ -1,0 +1,19 @@
+# Renderer/speed lessons from the Intrinsic Gravity session (2026-12-27). sim = simulated core (~5 % of board), est = estimate
+RENDERER
+- Many flat opaque triangles: not the edge accumulator as is; try opaque spans, blended pixels only on the shape's OUTER edges. Not built for this case: bench early.
+- Accumulator (sim): edge row 135 clocks, per-band edge piece ~275 more, am_edge call 45; ~5 px triangle 3,500-5,500 in all. Resolve per marked 8-px block: grey 94-111, masked 131, colour tables ~337. Pays for ADD/XOR or few large outlines; no depth order.
+- Do not anti-alias shared inner edges. Take the outline of each flat-colour mesh (edges used once), fill as one polygon.
+- Opaque torus filler (C, s16 buffer > cache, sim): 9-16 clocks/pixel, ~2,000 set-up per triangle (floats). Est. integer: ~250 set-up, ~3 clocks/pixel, ~30 per span start, with a band buffer inside the 64 KB D-cache. Not built.
+- fmove.l FPn,Dn 10 clocks, Dn,FPn ~25; divu.l ~6; mulu.l 4. Floats once a picture, integers per shape.
+- 16 blur passes at 15 fps = ~0.4 M clocks a pass: unrealistic. They vary copies with movement (1..9, half pixels moved), weighted, still shapes skipped.
+RTG 640x360 RGB565
+- Board 12.3-13.1 ms a picture with unchanged 8-px blocks skipped (src/copy.h). Sim: written block 61-69 clocks; everything written ~1.9 M clocks (~16 ms).
+- Untried: draw straight to card (est. -1..1.4 M clocks busy), CLUT8 (est. -0.9 M; check depth change does not blank the display). Never read back from the card.
+- Card blits ~140 us a call, no alpha. ChangeScreenBuffer x3, flip 0.3-0.4 ms.
+AMMX
+- Paid: LOAD/STORE PADDW PSUBW PMUL88 PMINSW/PMAXSW PAND/POR VPERM TRANSHI/LO PACKUSWB PACK3216. Reg-reg 1 clock, memory 2, VPERM 2, TRANS 3.
+- Not: per-pixel table lookups from E registers. Colour curves by arithmetic.
+- None known broken on p6a. Documented encodings only (must run on a real 68080); core's AMMX.md lists them; macros at top of src/ammx.S.
+BENCH demo-intrinic/tools/bench: copy the folder, set SRC, replace main.c; ld.x bench_start.h elf2bin.py prof.py carry over. ~3 min a picture; bench two nearby times (cold caches). Copy CHECK and IRQ=1. PC32 guard = Makefile variable NEAR (23a8613).
+TRAPS: far BRA.L via elf2hunk; tables > cache (miss 35-80 clocks, write-through ~5 clocks/byte); FS-UAE speed meaningless; code position (OFF=4,12); STATS per scene on the board early.
+Read: demo-intrinic/docs/design.md, /home/paul/.cache/intrinsic/fable-plan.md
