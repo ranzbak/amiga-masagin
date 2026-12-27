@@ -3,7 +3,7 @@
 No scenes yet: slanted bars of flat colours over black and white, with the real song. Nothing here has run on the board.
 The emulator's speeds say nothing about it.
 
-`make dist` makes `Masagin.zip` (the program and `masagin.snd`, 21 MB). Over the serial line that takes about 35 minutes, so
+`make dist` makes `Masagin.zip` (the program and `masagin.snd`, 18 MB packed). Over the serial line that takes about 30 minutes, so
 the SD card is the better way. Unpack it, open a Shell in the drawer, then:
 
 | | command | takes | read off |
