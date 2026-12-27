@@ -6,13 +6,13 @@ A = /home/paul/work/fpga/Xilinx/artix7. All three are ours, so copying is fine; 
 
 | needed | take from | what still has to change |
 |---|---|---|
-| Amiga program (phase 6): start, stack, options, Picasso96 16-bit screen, AGA with the OS off, F1, STATS, clean exit | A/amiga-ink/src/amiga.c (95f95c4): both displays in one program, with a `Row(int y, const u32 *)` like ours | sizes, three buffers, our options, file loading |
-| lines to the card, changed blocks only | A/demo-intrinic/src/copy.h, `row_rtg()` in src/amiga.c (4926419) | nothing |
-| chunky to planar | c2p.h, `row_aga()` in A/amiga-ink/src | our palette instead of `aga_lut` |
-| palette and lookup made on the PC | A/amiga-ink/tools/mkpal.py | our colours; compare with the fixed 6x7x6 palette of plan 4.4 |
-| 16-bit sound through AHI | A/mesh-amiga-rtg/src/amiga.c, `ahi_call()` to `ahi_close()` (ee52a75) | one 16-bit stereo sound of 84 MB, untested |
-| timer interrupt, with the OS on and off | `irq()`, `lev6()` in Mesh and Ink | fills Paula's ring (plan 4.5) instead of playing a module |
-| STATS clock with the OS off | Mesh `cclock()` | nothing |
+| Amiga program (phase 6) | **done: src/amiga.c**, from the three programs: AGA with the OS off from A/amiga-ink (95f95c4); start, stack, Picasso96 screen, F1, STATS from A/demo-intrinic (4926419); AHI from A/mesh-amiga-rtg (ee52a75) | the renderer in place of `test_frame()`, cards, `NOAMMX`, `NOBLUR`, the scenes' table |
+| lines to the card, changed blocks only | A/demo-intrinic/src/copy.h, `row_rtg()` in src/amiga.c (4926419) | nothing; it skips only blocks that stay all black or all white, not other colours that stay |
+| chunky to planar | **done:** src/c2p.h, `row_aga()`, `aga_32()` in src/machine.h | nothing |
+| palette and lookup made on the PC | A/amiga-ink/tools/mkpal.py | our colours; compare with the fixed 6x7x6 palette of plan 4.4, which is in src/machine.h now |
+| 16-bit sound through AHI | A/mesh-amiga-rtg/src/amiga.c, `ahi_call()` to `ahi_close()` (ee52a75) | **done**, one 16-bit stereo sound of 84 MB; works with a Toccata in the emulator, not yet run on the board |
+| timer interrupt, with the OS on and off | **done**, `irq()`, `lev6()` from Ink | nothing. The CIA counts one more than its latch: 14,167 for 14,168 ticks. Mesh and Ink load the full number, which a module does not notice |
+| STATS clock with the OS off | **done**, `cia_clock()`: Mesh's `cclock()`, but read from the sound's own timer | nothing; no second timer needed |
 | edges hung in lists per band | A/demo-intrinic/src/draw.c, `edge()`, `Rec` | one coverage channel instead of colour sums; drawing order |
 | AMMX instruction macros, detection | top of A/demo-intrinic/src/ammx.S, has_ammx.h | nothing |
 | speed bench, profile, checks with random interrupts | A/demo-intrinic/tools/bench | main.c |

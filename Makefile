@@ -5,7 +5,32 @@ CROSS   = $(TOOLS)/opt/bin/m68k-amiga-elf-
 WARN    = -Wall -Wextra
 M68K    = -m68060 -mhard-float -malign-int -Ofast -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns
 
+BAD     = \s(fint\.|fintx|fmovecr|f[sd]?(sin|cos|tan|etox|log|mod|rem|scale|sgl)|(mul|div)[su]\.l .*,d[0-7],d[0-7]|movep)
+CORE    = src/testpic.c
+
+all: Masagin
+
 .DELETE_ON_ERROR:
+# elf2hunk makes a far PC-relative jump an absolute one: LoadSeg then sends it astray
+NEAR    = @! $(CROSS)objdump -r $< | grep R_68K_PC32 || { echo "$<: a jump that elf2hunk breaks"; false; }
+# no instruction that a 68060 or 68080 leaves to software: fmovecr, sines and the like, 64 bit mul and div, movep
+Masagin: build/masagin.elf
+	$(NEAR)
+	@! $(CROSS)objdump -d $< | grep -E '$(BAD)' || { echo "$<: not for a 68060"; false; }
+	$(TOOLS)/elf2hunk $< $@ > /dev/null
+build/masagin.elf: src/amiga.c $(CORE) $(wildcard src/*.h) | build
+	$(CROSS)gcc $(M68K) -fsingle-precision-constant $(WARN) -Wno-parentheses -Wno-sign-compare -Wno-misleading-indentation -Wno-pointer-sign \
+	  -Wno-volatile-register-var -Wno-unused-parameter -Wno-array-bounds -g -flto -flto-partition=one -fwhole-program \
+	  -Wl,--emit-relocs,-Ttext=0,-Map=build/masagin.map src/amiga.c $(CORE) -o $@
+dist: Masagin.zip
+Masagin.zip: Masagin build/masagin.snd
+	rm -rf build/dist $@; mkdir -p build/dist/Masagin
+	cp Masagin build/masagin.snd build/dist/Masagin
+	cd build/dist && nice -n 19 zip -qrX ../../$@ Masagin
+test-machine: tools/machine_test.c $(wildcard src/*.h) | build
+	gcc -g -O1 -fsanitize=address,undefined -fno-sanitize-recover $(WARN) -Wno-parentheses -Wno-unused-function $< -lm -o build/machine_test
+	build/machine_test
+
 build:
 	mkdir -p $@
 
@@ -29,4 +54,4 @@ test-sound: build/adpcm.so build/adpcm68k.o build/masagin.snd build/masagin.pcm
 	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 nice -n 19 python3 -I tools/cmpaudio.py build/masagin.snd build/masagin.pcm build/adpcm.so
 paula: build/adpcm.so build/masagin.snd build/masagin.pcm
 	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 nice -n 19 python3 -I tools/paula.py build/masagin.snd build/masagin.pcm build/adpcm.so
-.PHONY: test-sound paula
+.PHONY: all dist test-machine test-sound paula
