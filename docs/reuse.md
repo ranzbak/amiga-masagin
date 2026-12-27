@@ -13,7 +13,9 @@ A = /home/paul/work/fpga/Xilinx/artix7. All three are ours, so copying is fine; 
 | 16-bit sound through AHI | A/mesh-amiga-rtg/src/amiga.c, `ahi_call()` to `ahi_close()` (ee52a75) | one 16-bit stereo sound of 84 MB, untested |
 | timer interrupt, with the OS on and off | `irq()`, `lev6()` in Mesh and Ink | fills Paula's ring (plan 4.5) instead of playing a module |
 | STATS clock with the OS off | Mesh `cclock()` | nothing |
-| edges hung in lists per band | A/demo-intrinic/src/draw.c, `edge()`, `Rec` | one coverage channel instead of colour sums; drawing order |
+| edges hung in lists per band | A/demo-intrinic/src/draw.c: `Rec`, `head[]`, moving on to the next band, `edge()`'s clipping of whole rows left and right | its lists are last-in first-out; we need drawing order, also for a record that moves on: append at a `tail[]`, or finish one shape at a time per band. New loop on one 16-bit coverage cell per pixel; NOT `put()`, `am_edge` and the accumulator (says its author) |
+| a shape that only moves | Gravity's `draw_keep()` / `draw_kept()`: finished edge records plus a shift in x (being changed, take it once committed) | per shape instead of per picture |
+| many short pieces in AMMX | the idea of `am_sides`: records in memory, one call for all, beats a call per row | our spans |
 | AMMX instruction macros, detection | top of A/demo-intrinic/src/ammx.S, has_ammx.h | nothing |
 | speed bench, profile, checks with random interrupts | A/demo-intrinic/tools/bench | main.c |
 | each AMMX loop by itself on the board | Gravity's tools/bench/steps.c, Ink's tools/inktest.c | our loops |
