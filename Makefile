@@ -3,7 +3,8 @@ PAK    ?= $(HOME)/.cache/masagin/pc/masagin.pak
 TOOLS  ?= $(lastword $(wildcard $(HOME)/.vscode/extensions/bartmanabyss.amiga-debug-*/bin/linux))
 CROSS   = $(TOOLS)/opt/bin/m68k-amiga-elf-
 WARN    = -Wall -Wextra
-M68K    = -m68060 -mhard-float -malign-int -Ofast -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns
+# -malign-int alone makes GCC pass each 32-bit argument in two halves
+M68K    = -m68060 -mhard-float -malign-int -mno-strict-align -Ofast -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns
 
 BAD     = \s(fint\.|fintx|fmovecr|f[sd]?(sin|cos|tan|etox|log|mod|rem|scale|sgl)|(mul|div)[su]\.l .*,d[0-7],d[0-7]|movep)
 CORE    = src/testpic.c

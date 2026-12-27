@@ -29,3 +29,9 @@ Read: demo-intrinic/docs/design.md, /home/paul/.cache/intrinsic/fable-plan.md
 - Did not pay: reuse of old tiles (0-2 % repeat); disc loop as its own function (6.48 -> 6.93 M); blending edges after table lookups on every pixel (+12 %). Index out of an AMMX register for a table: ~28 clocks a pixel.
 - Copy as they are, from commit 4926419: src/copy.h, the instruction macros at the top of src/ammx.S.
 - On our estimates (judgement): 60 per edge set-up low with floats; 18 per crossing only in straight assembly; 3 per opaque pixel pessimistic with 8-byte stores; 9 per blended about right; bands of 21 KB, since edge lists share the cache.
+
+# Third answer, 2026-12-28 (sim, from a profile)
+- -malign-int needs -mno-strict-align beside it: alone it makes GCC 13.2 pass and read 32-bit arguments in two 16-bit halves (checked on our compiler: a*b+c 4 -> 21 instructions).
+- Counter ending a short inner loop: predicted wrong, 17 clocks a row. Write spans of 1 to 3 blocks out in full.
+- STORE straight after the PSUBUSB that makes its value waits 4 clocks. PMULH, PMUL88, PACKUSWB, AMMX loads/stores 2 clocks; PADDW, PSUBW, PMINSW, PSUBUSB 1. Executed padding nops 19 clocks each.
+- 8-byte accesses off a multiple of 8 matter little: 15.33 -> 14.86 M in one busy picture when avoided.
