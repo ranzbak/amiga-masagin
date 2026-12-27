@@ -535,6 +535,8 @@ decode of the ogg: same length to the sample, no offset (cross-correlation peak 
 - from `A/mesh-amiga-rtg/src/amiga.c`: the AHI code (lines 177-300; change the one sound to 16-bit stereo and
   the 50 Hz callback to a tick counter), `sys_off()`/`sys_on()` with the keyboard and level-6 handlers, the AGA
   screen and copper palette, `planar()` with `src/c2p.h` (copy it).
+  `sys_off()` leaves only levels 2 and 6 on (Mesh plays from a CIA-B timer). The Paula player of 4.5 needs level 4:
+  add its vector (0x70), the INTENA audio bits and their restore in `sys_on()`, or the AGA path stays silent.
 New: file loading with a progress line in the shell, ADPCM decode at load, the Paula interrupt player of 4.5,
 `music_time()`, the fixed AGA palette with its dither tables, the cards.
 Load everything before the OS is taken over. AmigaOS does not save AMMX registers at a task switch: on RTG the
