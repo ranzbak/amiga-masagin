@@ -530,6 +530,7 @@ decode of the ogg: same length to the sample, no offset (cross-correlation peak 
 ### Phase 6: the Amiga program (side by side with phase 4)
 **Goal.** `Masagin` runs both paths with sound, keys, cards and statistics.
 **Files.** `src/amiga.c`, `Makefile` targets `Masagin`, `dist`. Copy and adapt, do not rewrite:
+- first choice for the whole program: `A/amiga-ink/src/amiga.c`, which has both displays in one (see docs/reuse.md);
 - from `A/demo-intrinic/src/amiga.c`: `_start`/`on_stack`/`go` (ReadArgs, Workbench start, CPU check), `big()`,
   the Picasso96 screen with three buffers and `row_rtg()` with `to_card()` (`src/copy.h`, copy it), `fps_set()`,
   the STATS table per scene, FROM/TIME, `cleanup()`; the Makefile's `NEAR` guard (elf2hunk breaks far PC-relative
