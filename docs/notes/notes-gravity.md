@@ -17,3 +17,15 @@ AMMX
 BENCH demo-intrinic/tools/bench: copy the folder, set SRC, replace main.c; ld.x bench_start.h elf2bin.py prof.py carry over. ~3 min a picture; bench two nearby times (cold caches). Copy CHECK and IRQ=1. PC32 guard = Makefile variable NEAR (23a8613).
 TRAPS: far BRA.L via elf2hunk; tables > cache (miss 35-80 clocks, write-through ~5 clocks/byte); FS-UAE speed meaningless; code position (OFF=4,12); STATS per scene on the board early.
 Read: demo-intrinic/docs/design.md, /home/paul/.cache/intrinsic/fable-plan.md
+
+# Second answer, 2026-12-27 23:45, after commits 73da404..4926419 (AMMX, 640x360; sim unless noted)
+- Edges: whole am_edge at 195 s 3.65 M clocks for ~4,500 edges, ~0.37 M of it calls and set-up per band. Making an edge in C with floats ~400 clocks. Per row: not measured since.
+- Triangles (am_tri, side distances): whole bounding box, 22 instructions per 8 pixels, same cost inside/edge/empty. At 115 s am_tri 3.56 M + C caller ~3.2 M; picture 23-25 -> 9.8 M. One brightness byte, no colour, no drawing order. Coverage blending in order should show seams on shared edges (reasoning, not tested). Their advice: not for our meshes, keep outlines.
+- Discs: 418-490 clocks a row before 8aeab27; lace at 37 s 7.06 -> 6.76 M, 6.48 M with alignment. am_sides takes any edge piece within one row, adds to the accumulator, fills no spans.
+- Opaque/alpha span and span start: never measured there. They expect the span start to outweigh the pixels with many short spans.
+- Card: squares picture 2.15 -> 1.96 M. BOARD, average over the demo: 11.2 ms to the screen, 34.8 ms drawing, 0.3 ms flip.
+- Alignment: -malign-int and "#pragma pack(push, 2)" round the system includes (OS structures keep their layout). Gain from misaligned stack slots.
+- Sim against board: 195 s 7.0 a second, board 7.5 as scene average (p6a).
+- Did not pay: reuse of old tiles (0-2 % repeat); disc loop as its own function (6.48 -> 6.93 M); blending edges after table lookups on every pixel (+12 %). Index out of an AMMX register for a table: ~28 clocks a pixel.
+- Copy as they are, from commit 4926419: src/copy.h, the instruction macros at the top of src/ammx.S.
+- On our estimates (judgement): 60 per edge set-up low with floats; 18 per crossing only in straight assembly; 3 per opaque pixel pessimistic with 8-byte stores; 9 per blended about right; bands of 21 KB, since edge lists share the cache.
