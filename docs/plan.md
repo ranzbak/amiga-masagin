@@ -385,7 +385,7 @@ points of 4.2.
 **Read first.** `A/masagin/docs/notes/notes-gravity.md`, `notes-hardware.md`; `A/demo-intrinic/tools/bench/`
 (all files; the header of `bench.sh` says how to build the simulator from a copy of `A/AP68080`).
 **Files.** `tools/bench/` copied from `A/demo-intrinic/tools/bench/` (`bench.sh`, `ld.x`, `bench_start.h`,
-`elf2bin.py`, `prof.py` unchanged; new `main.c`), `tools/bench/loops.c` (the candidate loops, in C only),
+`elf2bin.py`, `prof.py` unchanged; new `main.c`), `tools/bench/loops.c` (the candidate loops in C), `src/ammx.S` (the same in AMMX, the start of phase 4),
 `docs/bench.md` (the result), `Makefile` with the toolchain lines and the `NEAR` guard copied from
 `A/demo-intrinic/Makefile`.
 **What to measure**, each on synthetic input (regular polygons of 8 to 512 points, radius 2 to 400 pixels, and
@@ -398,6 +398,9 @@ one 640x360 fill), each as clocks per unit, twice in a row to see cold and warm 
 4. point transform: float matrix times 16-bit point to 1/16 pixel integers, with and without the division;
 5. ADPCM decode per sample (a plain IMA decoder);
 6. 320x180: palette mapping per pixel and `c2p32()` per 32 pixels.
+**AMMX counts (Paul, 2026-12-27: "If we want performance we need AMMX as an option").** Opaque span, alpha span and the
+conversion to 565 are measured in AMMX beside C, and the rules below use the AMMX figures. The program finds AMMX by
+itself; `NOAMMX` and CPUs without it take the C loops, which must work but need not reach 15 pictures a second.
 **Decision rules, to be written into `docs/bench.md`.** Take (c), no bands, if its opaque pixel costs at most
 1.5 times that of (a). Otherwise take (b) over (a) only if (b) is at least 20 % cheaper over a mix of 80 %
 opaque and 20 % alpha pixels including item 3. Set the thresholds of rule 2 (section 3.3) so that the edge work
@@ -467,6 +470,8 @@ under 20 MB, else bake at 20 keys a second and say so.
 
 ### Phase 3: player and renderer in C, on the PC
 **Goal.** The Amiga's code, complete except for the machine layer, running on the PC and matching the reference.
+Its loops are cut so that AMMX can replace them one for one: spans as records in memory, pixels and cells on
+multiples of 8 bytes, no per-pixel table lookups.
 **Needs.** `docs/bench.md` (phase 0) for the pixel format, bands or not, and the thresholds; `src/data.h` and
 `build/masagin.dat` (phase 2).
 **Files.** `src/draw.h`, `src/draw.c` (renderer), `src/play.h`, `src/play.c` (keys to shapes), `src/host.c`
