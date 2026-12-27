@@ -337,16 +337,17 @@ Also dropped: the PC loader animation (`loader.msg.o`), 1280x720 (four times the
 
 ### 4.5 Sound
 - `tools/mkmusic.c` turns the decoded song into `masagin.snd`: 4-bit IMA ADPCM, stereo, 44.1 kHz, one byte per
-  stereo sample, 20.9 MB. The whole file is loaded and decoded once into 83.7 MB of 16-bit samples in fast RAM.
+  stereo sample, 20.9 MB. It is read and decoded in pieces while loading: for AHI into 83.7 MB of 16-bit samples in
+  fast RAM, for Paula into 21 MB of finished bytes. When the 84 MB cannot be had, Paula plays.
 - **16 bit**: AHI plays that memory as one sound; AHI's player callback, 50 a second, is the clock (the code is
   in `A/mesh-amiga-rtg/src/amiga.c`, lines 177-300). Only on the RTG path, because AHI needs the OS.
 - **Paula**: each side loops one ring of 8,800 bytes in chip RAM by itself (Paula reloads pointer and length). A CIA-B
   timer, as in Mesh, writes the next 440 samples well ahead of the playing place: every second sample, upper byte,
-  period 161 (22,030 Hz). 440 samples are exactly 14,168 E clock ticks (161 x 440 / 5; both clocks come from the same
-  crystal), so timer and sound cannot drift apart. No audio interrupt. The count of ticks is the clock, so picture and sound stay
+  period 161 (22,030 Hz; NTSC 162), after a 1 2 1 filter (docs/sound.md). 440 samples are exactly 14,168 E clock ticks (161 x 440 / 5; the CIA counts one more than
+  its latch, so that gets 14,167; both clocks come from the same crystal), so timer and sound cannot drift apart. No audio interrupt. The count of ticks is the clock, so picture and sound stay
   together although Paula runs 0.09 % slow. Used on the AGA path, with option `PAULA`, and when AHI offers
   nothing but Paula.
-- Music time between two clock ticks comes from the E clock.
+- Music time runs by the E clock and is drawn gently to the count of AHI's calls or Paula's ticks: never backwards.
 - **Rejected:** decoding Ogg Vorbis on the Amiga (a large decoder and a steady CPU load, for 15 MB less on the
   card); streaming from the card while playing (untested at 176 KB/s, and impossible with the OS off on AGA); raw
   samples on the card (84 MB, more than a minute to load); decoding ADPCM while playing (saves about 13 s of
@@ -533,6 +534,8 @@ decode of the ogg: same length to the sample, no offset (cross-correlation peak 
 **Stop.** Length equal, offset 0, lowest 10 s ratio above 20 dB for 16 bit; the numbers in the README.
 
 ### Phase 6: the Amiga program (side by side with phase 4)
+**State 2026-12-27:** the machine layer is done and merged (by the Ink session), run in FS-UAE only; board runs in
+docs/board-phase6.md. Left: the renderer in place of `test_frame()`, cards, `NOAMMX`, `NOBLUR`, scene table, icon.
 **Goal.** `Masagin` runs both paths with sound, keys, cards and statistics.
 **Files.** `src/amiga.c`, `Makefile` targets `Masagin`, `dist`. Copy and adapt, do not rewrite:
 - first choice for the whole program: `A/amiga-ink/src/amiga.c`, which has both displays in one (see docs/reuse.md);
