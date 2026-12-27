@@ -340,8 +340,10 @@ Also dropped: the PC loader animation (`loader.msg.o`), 1280x720 (four times the
   stereo sample, 20.9 MB. The whole file is loaded and decoded once into 83.7 MB of 16-bit samples in fast RAM.
 - **16 bit**: AHI plays that memory as one sound; AHI's player callback, 50 a second, is the clock (the code is
   in `A/mesh-amiga-rtg/src/amiga.c`, lines 177-300). Only on the RTG path, because AHI needs the OS.
-- **Paula**: an audio interrupt fills two small chip RAM buffers per side from the same samples: every second
-  sample, upper byte, period 161 (22,030 Hz). The count of buffers played is the clock, so picture and sound stay
+- **Paula**: each side loops one ring of 8,800 bytes in chip RAM by itself (Paula reloads pointer and length). A CIA-B
+  timer, as in Mesh, writes the next 440 samples well ahead of the playing place: every second sample, upper byte,
+  period 161 (22,030 Hz). 440 samples are exactly 14,168 E clock ticks (161 x 440 / 5; both clocks come from the same
+  crystal), so timer and sound cannot drift apart. No audio interrupt. The count of ticks is the clock, so picture and sound stay
   together although Paula runs 0.09 % slow. Used on the AGA path, with option `PAULA`, and when AHI offers
   nothing but Paula.
 - Music time between two clock ticks comes from the E clock.
@@ -357,7 +359,7 @@ Also dropped: the PC loader animation (`loader.msg.o`), 1280x720 (four times the
 | `masagin.dat` | about 12 MB | [E] |
 | `masagin.snd` | 20.9 MB | computed from the measured length |
 | fast RAM while running | about 100 MB (samples 84, data 12, renderer 2); 121 MB while the ADPCM file is still loaded | [E]; the board has 240 MB |
-| chip RAM | AGA: 3 screens of 58 KB; Paula: 4 buffers of about 9 KB | [E] |
+| chip RAM | AGA: 3 screens of 58 KB; Paula: 2 rings of 8.6 KB | [E] |
 | start-up | about 29 s loading (33 MB at 1.1-1.2 MB/s, measured on an older core) + about 13 s decoding | [E] |
 
 ### 4.7 The program
@@ -535,9 +537,9 @@ decode of the ogg: same length to the sample, no offset (cross-correlation peak 
 - from `A/mesh-amiga-rtg/src/amiga.c`: the AHI code (lines 177-300; change the one sound to 16-bit stereo and
   the 50 Hz callback to a tick counter), `sys_off()`/`sys_on()` with the keyboard and level-6 handlers, the AGA
   screen and copper palette, `planar()` with `src/c2p.h` (copy it).
-  `sys_off()` leaves only levels 2 and 6 on (Mesh plays from a CIA-B timer). The Paula player of 4.5 needs level 4:
-  add its vector (0x70), the INTENA audio bits and their restore in `sys_on()`, or the AGA path stays silent.
-New: file loading with a progress line in the shell, ADPCM decode at load, the Paula interrupt player of 4.5,
+  `sys_off()` leaves only levels 2 and 6 on; the Paula player of 4.5 runs from Mesh's CIA-B timer (level 6), with
+  the OS on or off, so nothing needs adding there. Check that it stays in step over all 7.9 minutes.
+New: file loading with a progress line in the shell, ADPCM decode at load, the Paula ring player of 4.5,
 `music_time()`, the fixed AGA palette with its dither tables, the cards.
 Load everything before the OS is taken over. AmigaOS does not save AMMX registers at a task switch: on RTG the
 README must warn, as Gravity's does.

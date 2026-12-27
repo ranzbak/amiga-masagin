@@ -10,7 +10,7 @@ Sources: A/mesh-amiga-rtg/docs/optimise-rtg.md, A/amiga-ink/docs/optimise.md. Co
 - p96 RectFill waits until it is done: ~4.2 ms for 1280x720x8 (B).
 - AGA: never run on the board as far as they know; chip RAM write speed unmeasured. c2p32() to cached memory 8.4 clocks a pixel (S, AP68040 core).
 - AHI: works on the board; cost unmeasured; opened for 4 channels, 1 mono 8-bit sound, 32 kHz. One 84 MB stereo sound is untested.
-- sys_off() keeps only interrupt levels 2 and 6 (checked in the source): a Paula audio interrupt (level 4) must be added.
+- sys_off() keeps only interrupt levels 2 and 6 (checked in the source): an audio interrupt (level 4) would have to be added. Mesh needs none: Paula loops samples by itself, a CIA-B timer sets the registers. We do the same (plan 4.5).
 - No gain: 64-bit stores to the card, MOVE16, a helper task for clearing. Much slower: STOREM3.B to the card.
 - Ink's AMMX code was limited by instruction fetch: shorter code helped, reordering did not (S, AP68040 core).
 - Board against sim: board ~1.2x slower (Mesh, p3a). Gravity saw the board ~7 % FASTER in one scene (p6a). Unresolved.
