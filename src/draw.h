@@ -1,5 +1,6 @@
 /* The renderer. A picture is shapes, each drawn over the ones before it; a shape is closed rings of points, and inside is where the rings
    do not wind back to 0. How much of each pixel a shape covers is worked out for a band of rows at a time, and blended in RGB565. */
+#pragma once                                    /* tools/hide.c takes all sources in one */
 #include "row.h"
 typedef short s16;
 typedef unsigned short u16;
@@ -46,6 +47,7 @@ extern int draw_w, draw_h;
 extern int draw_rows, draw_npoint;              /* so far: rows crossed by edges, points */
 extern int draw_lost;                           /* shapes and rings that found no room */
 extern int ammx;
+extern int draw_most;                           /* not -1: 1 << draw_most sample lines a row, however many edges there are; draw_begin() sets it to -1 */
 extern int draw_fine;                           /* 1: 4 sample lines a row whatever is in the picture, for tests */
 
 #ifdef HOST                     /* what a picture is made of, counted for tools/counts.py */

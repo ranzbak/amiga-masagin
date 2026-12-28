@@ -12,7 +12,7 @@ enum { TALL = 32,                               /* sample lines from which an ed
 typedef struct { int x, dx; s16 room, left; u32 next; } Edge;
 enum { ROW = STRIDE << 16, SIDE = 3 };          /* it goes over a side of the picture: x is without the rows then */
 
-int draw_w, draw_h, draw_rows, draw_npoint, draw_lost, draw_fine, ammx;
+int draw_w, draw_h, draw_rows, draw_npoint, draw_lost, draw_fine, draw_most, ammx;
 
 #ifdef HOST
 long tally[T_N];
@@ -466,7 +466,7 @@ void draw_init(void *mem, int w, int h)
 	for (n = 0; n < BAND * MARKS; n++) marks[n] = 0;
 	draw_w = w; draw_h = h;
 }
-void draw_begin(u32 colour) { back = colour; nshape = nring = blurred = masked = draw_rows = draw_npoint = 0; }
+void draw_begin(u32 colour) { back = colour; nshape = nring = blurred = masked = draw_rows = draw_npoint = 0; draw_most = -1; }
 int draw_shape(int mode, int flags, u32 colour, int alpha)
 {
 	Shape *const s = shape + nshape;
@@ -625,7 +625,7 @@ void draw_end(Row out)
 {
 	static Rows r;
 	int b, y, i, k;
-	set_up(blurred || draw_fine || draw_rows <= ROWS4 ? 2 : draw_rows <= ROWS2 ? 1 : 0);
+	set_up(draw_most >= 0 ? draw_most : blurred || draw_fine || draw_rows <= ROWS4 ? 2 : draw_rows <= ROWS2 ? 1 : 0);
 	sort_shapes();
 	for (b = 0; b < (draw_h + BAND - 1) / BAND; b++) {
 		const int top = b * BAND;

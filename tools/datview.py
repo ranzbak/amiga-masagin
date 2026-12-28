@@ -13,7 +13,7 @@ class Dat:
     def __init__(s, path):
         s.d = open(path, 'rb').read(); s.seen = {}
         magic, size, s.nkey, keys, s.nent, s.ents, *s.cards = s.u('8I', 0)
-        assert magic == 0x4d534732 and size == len(s.d), 'not a masagin.dat'
+        assert magic == 0x4d534733 and size == len(s.d), 'not a masagin.dat'
         s.times = s.a('f4', 2 * s.nkey, keys)[::2]; s.keys = s.a('u4', 2 * s.nkey, keys)[1::2].tolist()
     def u(s, f, at): return struct.unpack_from('>' + f, s.d, at)
     def a(s, t, n, at): return np.frombuffer(s.d, '>' + t, n, at).astype(t)

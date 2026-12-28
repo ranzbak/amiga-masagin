@@ -20,7 +20,7 @@ make ref T=100                                                      # build/ref.
 python3 -I tools/dump.py 100 build/big.ppm 1280 720 16              # any size; 16 = the original's motion blur
 make cmpvideo                                                       # the 48 standard times, about 10 minutes
 python3 -I tools/cmpvideo.py 100 370                                # any other times
-make build/masagin.dat                                              # the Amiga's data, about 25 minutes on 2 cores
+make build/masagin.dat                                              # the Amiga's data, about 25 minutes on 2 cores; if only tools/hide.c changed, 3
 make datcheck                                                       # its pictures against the reference, 96 times, 2 minutes
 python3 -I tools/datcheck.py build/masagin.dat 100 370              # any other times
 python3 -I tools/datview.py build/masagin.dat 100 build/dat.ppm     # one picture; start or end instead of 100 for a card
@@ -45,7 +45,8 @@ code --install-extension bartmanabyss.amiga-debug
 | `dump.py` | the state as triangles on the screen, and from there a picture |
 | `rast.c` | draws the triangles the way the original's graphics card did |
 | `cmpvideo.py` | the comparison with the video |
-| `bake.py` | bakes `build/masagin.dat`; the format is `src/data.h` |
+| `bake.py` | bakes `build/baked.dat`, which `hide.c` makes `build/masagin.dat` of; the format is `src/data.h` |
+| `hide.c` | writes into its keys what nobody sees, so that the player leaves it out |
 | `cards.py` | the text of the start and the end card |
 | `datview.py` | reads `masagin.dat` and nothing else, the way `src/data.h` says, and draws pictures from it |
 | `datcheck.py`, `datstat.py` | its pictures against the reference; its numbers for the player |
@@ -144,7 +145,8 @@ and all ten do. The other parents use the mean, 8.3 ms. For the leaves and thorn
 # masagin.dat (2026-12-28)
 
 How it is made and why is in `docs/plan.md` 4.1, how to read it in `src/data.h`. 13,598,064 bytes: outlines 2,949,060, meshes
-180,360, rows of growing shapes 125,352, gradients 58,128, entities 26,352, records 9,743,664, keys 515,116.
+180,360, rows of growing shapes 125,352, gradients 58,128, entities 26,352, records 9,743,664, keys 515,116. That is `build/baked.dat`;
+`tools/hide.c` makes more keys of it and writes into them what nobody sees: 14,167,148 bytes, keys 1,084,200.
 
 **Against the reference**, mean absolute difference of the 640x360 pictures without blur, 0 to 255; `make datcheck` fails at 1.0:
 

@@ -99,8 +99,14 @@ ref: build/rast                 # make ref T=370
 cmpvideo: build/rast            # about 10 minutes
 	$(PY) tools/cmpvideo.py
 # shapes and movement for the Amiga; the format is src/data.h
-build/masagin.dat: $(addprefix tools/,bake.py cards.py datview.py dump.py engine.py models.py msgfmt.py) $(PAK) | build
+build/baked.dat: $(addprefix tools/,bake.py cards.py datview.py dump.py engine.py models.py msgfmt.py) $(PAK) | build
 	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(PY) tools/bake.py $@
+.SECONDARY: build/baked.dat
+# and what nobody sees of them, 3 minutes. It holds for the limits that the player has for sample lines and blur: if you change those, touch tools/hide.c. make test tells
+build/masagin.dat: build/baked.dat tools/hide.c | build/hide
+	nice -n 19 build/hide $< $@
+build/hide: tools/hide.c $(RENDER) $(wildcard src/*.h) | build
+	gcc -g -O2 -DHOST -fno-math-errno -fno-trapping-math -fsingle-precision-constant $(WARN) -Wno-parentheses -Wno-unused-function $< -lm -o $@
 datcheck: build/rast build/masagin.dat
 	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(PY) tools/datcheck.py build/masagin.dat
 datstat: build/masagin.dat      # what the file asks of the player

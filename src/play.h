@@ -4,6 +4,7 @@ int play_init(const void *dat, unsigned long size, void *(*big)(unsigned long), 
 void play_frame(float t, Row row);              /* t: seconds of the music. draw_init(0, w, h) between two pictures changes their size */
 void play_card(int end, Row row);
 extern int play_blur;                           /* most copies of a moving shape: 4, 2, or 1 for none */
+extern int play_all;                            /* 1: what nobody sees is drawn, too, for tests */
 #define PLAY_LEN 474.5f
 #define PLAY_SCENE (64 * 60 / 130.f)            /* s; a scene is t / PLAY_SCENE */
 #define PLAY_SCENES "flutepart", "bellydub", "mysticdub", "stallingangle", "sidrevival", "betterland", "sugarfairy", "itsallright", \
