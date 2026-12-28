@@ -13,7 +13,12 @@ Ways:
 2. The demo feeds the card itself, without AHI and the library: about 5 % (estimate), with AHI off the card and a clean exit. Gains little over 1.
 3. The core: the Toccata reads its samples from memory by itself, about 0 %, or its FIFO is reached over a faster way than the chip bus. Needs a driver as well. Paul decides.
 
-`PAULA` costs 0.0 % today, at 22 kHz and 8 bits. `ENV:AHItoccataNoTask` saves only the change of tasks, not the writes: little to expect.
+`PAULA` costs 0.0 % today, at 22 kHz and 8 bits.
 
 ## Acceptance
 `the sound takes` of `STATS` at most 7 % on the board with way 1 or 2, at most 1 % with 3, and the sound as before.
+
+## Notes
+- 2026-12-28, board, Paul: with `AHItoccataNoTask` set to 1 the sound takes 11.8 % (11.9 before). So the change of tasks is not it; nor is the mixing (M22).
+- How long one write to the card takes is not measured. 0.56 us (four 7 MHz clocks) would leave 2 % for AHI and the rest of the library, 0.35 us (a word to chip RAM, if 5.8 MB/s is two words a long) 6 %.
+  In the second case way 2 beats way 1 clearly: 3 % against 9. Measure it before building either: a small program that times byte, word and long writes to the FIFO.
