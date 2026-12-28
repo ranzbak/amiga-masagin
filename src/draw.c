@@ -614,13 +614,13 @@ void draw_end(Row out)
 	for (b = 0; b < (draw_h + BAND - 1) / BAND; b++) {
 		const int top = b * BAND;
 		clear(band, back, BAND * PITCH / 32);
-		if (masked) for (i = 0; i < BAND * MAXW / 4; i++) ((any32 *)mask)[i] = ~0u;
+		if (masked) clear(mask, 0xffff, BAND * MAXW / 32);
 		for (i = first[b]; i < first[b + 1]; i++) {
 			Shape *const s = shape + order[i];
 			int from = s->row - top, to = s->end - top;
 			if (from < 0) from = 0;
 			if (to > BAND) to = BAND;
-			if (s->flags & D_CLEAR) { for (k = 0; k < BAND * MAXW / 4; k++) ((any32 *)mask)[k] = 0; continue; }
+			if (s->flags & D_CLEAR) { clear(mask, 0, BAND * MAXW / 32); continue; }
 			head = s->head;
 			if (b == s->row >> LBAND) make_edges(s);
 			k = 256 >> s->ls + s->less;
