@@ -81,12 +81,20 @@ int main(void)
 			CHECK(abs(sum / 16 - c[k]) <= 4);
 		}
 	}
+	for (i = 0; i < 16; i++) CHECK(aga_pixel(0, i) == 0);      /* what a line begins with, for aga_32() */
 	CHECK(aga_pixel(0xffff, 0) == 251 && aga_pixel(0xffff, 15) == 251 && aga_pixel(0, 0) == 0 && aga_pixel(0, 15) == 0);
-	for (k = 0; k < 1000; k++) {    /* chunky to planar and back, through aga_32() */
-		u32 s[16], d[8]; u8 want[32];
+	for (k = 0; k < 20000; k++) {   /* chunky to planar and back, through aga_32(): noise, 8 pixels of one colour, such with one pixel off; 3 calls a line */
+		static u32 last[2]; u32 s[16], d[8]; u8 want[32];
+		if (k % 3 == 0) last[0] = last[1] = 0;
 		for (i = 0; i < 16; i++) s[i] = rnd() ^ rnd() >> 13;
-		for (i = 0; i < 32; i++) want[i] = aga_pixel(s[i >> 1] >> (i & 1 ? 0 : 16) & 0xffff, (k & 3) * 4 + (i & 3));
-		aga_32(s, d, k);
+		for (i = 0; i < 4 && k & 1; i++) {
+			static const unsigned short some[4] = { 0, 0xffff, 0x8410, 1 };
+			const u32 c = rnd() >> 16 & 7;
+			for (j = 0; c && j < 4; j++) s[4 * i + j] = some[c & 3] * 0x10001u;
+			if (c == 7) s[4 * i + (rnd() >> 30)] ^= 1u << (rnd() >> 27);
+		}
+		for (i = 0; i < 32; i++) want[i] = aga_pixel(s[i >> 1] >> (i & 1 ? 0 : 16) & 0xffff, (k / 3 & 3) * 4 + (i & 3));
+		aga_32(s, d, k / 3, last);
 		c2p32(d);
 		for (i = 0; i < 32; i++) {
 			int p = 0;
@@ -102,6 +110,19 @@ int main(void)
 			if (k % 3 == 0) memset(s, k & 2 ? 0xff : 0, sizeof s);
 			to_card(card, s, was, 80);
 			for (i = 0; i < 320; i++) CHECK(card[i] == s[i] || ((card[i] ^ s[i]) & ~0x00200020) == 0);
+		}
+	}
+	{       /* to_card_any(): the same, with the frame counter drawn over the last 10 blocks as row_rtg() does it, on and off */
+		static u32 card[320], s[320]; static unsigned short was[80];
+		static const unsigned short some[5] = { 0, 0xffff, 0x1234, MIXED, 1 };
+		for (i = 0; i < 80; i++) { was[i] = MIXED; for (j = 0; j < 4; j++) card[4 * i + j] = rnd(); }
+		for (k = 0; k < 20000; k++) {
+			for (i = 0; i < 80; i++) { u32 c = rnd() >> 16 & 7; for (j = 0; j < 4; j++) s[4 * i + j] = c > 4 ? rnd() : some[c] * 0x10001u; }
+			if (k & 1) s[rnd() >> 16 & 255] ^= 1u << (rnd() >> 27);
+			if (k % 3 == 0) memset(s, 0, sizeof s);
+			to_card_any(card, s, was, 80);
+			CHECK(!memcmp(card, s, sizeof s));
+			if (rnd() >> 31) { for (i = 286; i < 318; i++) card[i] = rnd() >> 31 ? ~0u : 0; for (i = 70; i < 80; i++) was[i] = MIXED; }
 		}
 	}
 	puts("machine: ok");

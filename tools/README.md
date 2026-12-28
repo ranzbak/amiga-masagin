@@ -6,12 +6,13 @@ The scripts only read the PC release and the video, and write to `build/`, which
 ## Set-up and use
 Debian or Ubuntu; any Linux with Python 3.10+, numpy, Pillow, gcc and ffmpeg will do:
 ```sh
-sudo apt install python3-numpy python3-pil gcc make ffmpeg
+sudo apt install python3-numpy python3-pil python3-fonttools gcc make ffmpeg
 ```
-Two files are needed and are not in the repository:
+Needed and not in the repository:
 ```sh
 ls ~/.cache/masagin/pc/masagin.pak      # from the PC release of the demo
 ls ~/.cache/masagin/masagin.mp4         # the video of the original, 1280x720, 60 pictures a second; for cmpvideo only
+ls ~/.cache/masagin/fonts/dinish        # the font of the two cards, SIL Open Font License, from github.com/playbeing/dinish
 ```
 Then, in the top folder of the checkout:
 ```sh
@@ -19,6 +20,20 @@ make ref T=100                                                      # build/ref.
 python3 -I tools/dump.py 100 build/big.ppm 1280 720 16              # any size; 16 = the original's motion blur
 make cmpvideo                                                       # the 48 standard times, about 10 minutes
 python3 -I tools/cmpvideo.py 100 370                                # any other times
+make build/masagin.dat                                              # the Amiga's data, about 25 minutes on 2 cores
+make datcheck                                                       # its pictures against the reference, 96 times, 2 minutes
+python3 -I tools/datcheck.py build/masagin.dat 100 370              # any other times
+python3 -I tools/datview.py build/masagin.dat 100 build/dat.ppm     # one picture; start or end instead of 100 for a card
+make datstat                                                        # what the file asks of the player, 1 minute
+make test                                                           # the Amiga's player and renderer on the PC, 1 minute
+make preview preview-aga                                            # build/masagin.mp4, build/masagin-aga.mp4: the demo with its song
+build/host build/masagin.dat 100 100.01 1 > build/ours.ppm          # one picture; src/host.c says what else it can do
+python3 -I tools/drawcheck.py build/masagin.dat 100 370             # any times against the reference, without and with blur
+python3 -I tools/counts.py build/masagin.dat                        # what the renderer has to do in each scene, and how fast that would be
+```
+`make test` compiles for the Amiga, too, with the compiler in the VS Code extension "Amiga C/C++" (`bartmanabyss.amiga-debug`):
+```sh
+code --install-extension bartmanabyss.amiga-debug
 ```
 `make build/rast` first if you call the scripts directly in a fresh checkout.
 
@@ -30,6 +45,12 @@ python3 -I tools/cmpvideo.py 100 370                                # any other 
 | `dump.py` | the state as triangles on the screen, and from there a picture |
 | `rast.c` | draws the triangles the way the original's graphics card did |
 | `cmpvideo.py` | the comparison with the video |
+| `bake.py` | bakes `build/masagin.dat`; the format is `src/data.h` |
+| `cards.py` | the text of the start and the end card |
+| `datview.py` | reads `masagin.dat` and nothing else, the way `src/data.h` says, and draws pictures from it |
+| `datcheck.py`, `datstat.py` | its pictures against the reference; its numbers for the player |
+| `test.sh`, `drawcheck.py` | the checks of `src/play.c` and `src/draw.c`; their pictures against the reference |
+| `counts.py` | what the renderer has to do in each scene, and what `docs/bench.md` makes of it in pictures a second |
 
 ## How the comparison works
 The number is the mean absolute difference per colour channel, 0 to 255, with both pictures reduced to 160x90.
@@ -119,3 +140,94 @@ and all ten do. The other parents use the mean, 8.3 ms. For the leaves and thorn
 - The video is the only witness. What it does not show, such as an error of less than about 2 steps in a colour, is
   not tested.
 - Times between the 96 were not compared.
+
+# masagin.dat (2026-12-28)
+
+How it is made and why is in `docs/plan.md` 4.1, how to read it in `src/data.h`. 14,007,288 bytes: outlines 2,949,060, meshes
+180,360, triangles of growing shapes 534,576, gradients 58,128, entities 26,352, records 9,743,664, keys 515,116.
+
+**Against the reference**, mean absolute difference of the 640x360 pictures without blur, 0 to 255; `make datcheck` fails at 1.0:
+
+| | median | worst |
+|---|---|---|
+| the 48 times of the comparison with the video, and 48 halfway between two records | 0.171 | 0.926 at 352.017 s |
+| 200 random times | 0.141 | 0.929 at 345.757 s |
+
+The worst are scene 12's woven pattern, white rays on black and white lettering: many hard edges, each up to 1/8 pixel off.
+Looked at by eye: the worst ten, all 16 scenes, both cards. No difference to be seen without enlarging it.
+
+**What it asks of the player**, every 0.5 s, median / 90th percentile / maximum, without blur:
+
+| scene | entities | meshes | points | edges on the picture | their rows | rows left of it |
+|---|---|---|---|---|---|---|
+| 1 | 6/7/8 | 12/18/18 | 2751/4048/5231 | 2751/4032/4664 | 10248/12677/16073 | 0/0/8696 |
+| 2 | 30/80/94 | 31/303/318 | 4131/6208/8357 | 2128/4842/5600 | 6062/14122/16003 | 693/4772/10080 |
+| 3 | 3/8/12 | 6/11/75 | 21041/29105/36665 | 4590/7425/9474 | 15816/22668/30335 | 4620/10754/18124 |
+| 4 | 18/30/32 | 17/32/34 | 448/868/9204 | 147/282/4290 | 4084/7648/24868 | 2168/13202/26837 |
+| 5 | 4/4/5 | 24/72/105 | 6922/12209/12248 | 657/1678/2213 | 11554/26413/51182 | 3817/14460/22744 |
+| 6 | 5/6/6 | 9/18/27 | 3333/6363/7551 | 984/1249/1479 | 4246/6034/7269 | 1882/2790/8871 |
+| 7 | 49/64/68 | 113/158/168 | 8872/13702/19695 | 8100/12399/15956 | 4773/14208/19015 | 1466/7993/14434 |
+| 8 | 3/3/4 | 8/24/58 | 82/1367/4673 | 61/509/4670 | 1679/3026/7522 | 0/384/3956 |
+| 9 | 12/25/33 | 85/307/614 | 7665/10539/11322 | 3978/6400/7579 | 18473/35938/46988 | 1903/3101/4173 |
+| 10 | 9/25/38 | 9/25/39 | 1528/1910/2026 | 1237/1910/2026 | 108290/157616/158654 | 0/0/13134 |
+| 11 | 5/8/8 | 315/587/623 | 4100/7521/7702 | 3255/7401/7623 | 8535/13082/16953 | 1256/3517/6691 |
+| 12 | 7/14/16 | 57/88/169 | 7142/15535/16887 | 2304/6405/9296 | 14882/73156/83081 | 861/14004/23006 |
+| 13 | 16/16/18 | 361/529/626 | 6122/7318/10497 | 3335/4249/7115 | 38688/46485/63132 | 750/5691/13312 |
+| 14 | 5/9/11 | 28/66/111 | 13000/14572/15108 | 9311/12018/14164 | 4731/11370/15000 | 4058/6101/14235 |
+| 15 | 4/5/5 | 138/162/182 | 4046/5431/13369 | 3662/4832/5231 | 19093/49015/58345 | 803/2164/5619 |
+| 16 | 1/1/4 | 2/9/30 | 1038/1278/2729 | 1038/1278/2689 | 1358/2794/11300 | 0/0/360 |
+| all | 5/28/94 | 20/303/626 | 4105/13192/36665 | 2082/7172/15956 | 8350/45561/158654 | 924/6709/26837 |
+
+A key lists at most 94 shapes. "Edges" are those of the detail level in use that touch the picture, "rows" how many pixel rows
+they cross; the rows left of the picture are extra. Partly grown shapes are counted by their outline.
+
+**Records per scene.** Alive, on the picture and kept (what is left without hidden shapes) are sums over 30 moments a second. A
+jump is two records 0.26 ms apart, a flip a colour that changes at once.
+
+| scene | alive | on the picture | kept | keys | records | jumps | flips |
+|---|---|---|---|---|---|---|---|
+| 1 | 4605 | 4546 | 4474 | 243 | 1487 | 4 | 4 |
+| 2 | 79103 | 34937 | 34988 | 652 | 7200 | 138 | 0 |
+| 3 | 4983 | 4641 | 3407 | 288 | 13595 | 7 | 506 |
+| 4 | 29528 | 16741 | 17284 | 894 | 31718 | 183 | 3151 |
+| 5 | 4430 | 3494 | 3492 | 249 | 4229 | 4 | 0 |
+| 6 | 4430 | 4395 | 4395 | 247 | 11956 | 3026 | 0 |
+| 7 | 46442 | 37014 | 34049 | 710 | 14894 | 106 | 2 |
+| 8 | 2713 | 2100 | 2206 | 286 | 7708 | 391 | 0 |
+| 9 | 19662 | 13975 | 12660 | 300 | 4463 | 4 | 3 |
+| 10 | 10050 | 10050 | 9608 | 412 | 12170 | 1565 | 1 |
+| 11 | 7088 | 7088 | 4353 | 229 | 2678 | 0 | 0 |
+| 12 | 8945 | 8660 | 6987 | 317 | 7691 | 754 | 0 |
+| 13 | 14928 | 13503 | 14127 | 278 | 27853 | 230 | 2 |
+| 14 | 5288 | 4609 | 4701 | 239 | 3087 | 10 | 171 |
+| 15 | 3833 | 3833 | 3821 | 291 | 12551 | 1476 | 6 |
+| 16 | 1814 | 1814 | 928 | 242 | 213 | 0 | 1 |
+| all | 247842 | 171400 | 161480 | 5877 | 163493 | 7898 | 3847 |
+
+**Limits**: points lie on a 16-bit grid per mesh. In a few very fast zooms (60.5, 118 and 316 s) a grid step is 4 to 6 pixels
+for a moment, so that a corner can be up to about 3 off. Something that begins and ends again within 1/60 s is missed.
+
+# The player and the renderer (2026-12-28)
+
+`src/play.c` and `src/draw.c` on the PC against `datview.py`, mean absolute difference of the 640x360 pictures without blur:
+
+| | median | 3.0 or above | worst |
+|---|---|---|---|
+| the 96 times, 4 sample lines a row in every picture | 0.84 | 2 | 9.41 at 273.232 s |
+| the 96 times as the demo shows them (rule 2: fewer lines in pictures with many edges) | 0.84 | 7 | 19.02 at 273.232 s |
+| 225 other times, 4 lines | 0.82 | 10 | 9.30 at 270.5 s |
+
+- **266 to 280 s**, all differences above 4 with 4 lines: two fans of rays lie over each other almost exactly and both invert. The renderer
+  blends shape by shape and cannot know that two shapes cover the same part of a pixel. With exact coverage of each shape it would
+  still be 6.5 and 7.3 off at the two times. Datview's own picture, with 16 samples a pixel, is 4 off from one with 256.
+- **Rule 2** gives scene 10 one line a row: rays that are nearly level are dotted there (9.5 to 10). With two, 4.1 to 4.6.
+- The three others of the 225 are 3.0 to 3.1, at 75.2, 362.9 and 379.7 s: flat colours rounded to RGB565 make up much of it.
+- **The end card** is 3.2 off: its dark blue has no closer colour in RGB565.
+
+**Blur** against the reference's (`dump.py`), one time a scene: `make test` prints it into `build/t-pictures`. Where there is blur it is
+0.0 to 3.1 off, and without it up to 10.5. Where a picture is too slow for it (rule 3) that picture is sharp and the original's is not:
+the woven pattern of scene 12 shows it most (26.0 at 340 s), then scenes 10, 3 and 13.
+
+**What looks different** when enlarged: pieces of split gradients have hard edges (mostly scenes 2, 5, 7, 9, 13, 15), as each would show a seam
+otherwise; a blurred shape on top of another with the same outline lets a rim of the lower one through (the flags of scene 8); gradients show
+the steps of RGB565 in scenes 7 and 15, faintly.
