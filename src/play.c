@@ -183,6 +183,7 @@ static int view(View *v, const State *s, const DatMesh *me, int down)
 	const int flat = !(s->bits & D_TILT);
 	f32 *const m = v->m;
 	int i;
+	COUNT(T_VIEW, 1);
 	for (i = 0; i < 6; i++) m[i] = s->m[i] * k;
 	for (; i < 9; i++) m[i] = s->m[i];
 	for (i = 0; i < (flat ? 6 : 9); i += 3) { m[i + 2] += m[i] * x + m[i + 1] * y; m[i] *= g; m[i + 1] *= g; }

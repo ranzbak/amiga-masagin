@@ -1,4 +1,4 @@
-/* The renderer's pixel loops in AMMX; in C they are resolve() of tools/bench/loops.c, bit for bit the same. The instruction
+/* The renderer's pixel loops in AMMX; in C they are resolve() of src/draw.c, bit for bit the same. The instruction
    macros are from Intrinsic Gravity's ammx.S. No assembler of ours knows the instructions as the core has them, so they are words here:
    am OP,a,b,d is "OP a,b,d". A register is a number: 0-7 D0-D7, 8-31 E0-E23. ('|' starts a comment for this assembler: + stands for or.) */
 #define E(n) (8+(n))
