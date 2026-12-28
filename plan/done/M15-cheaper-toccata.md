@@ -1,7 +1,5 @@
 # M15 The Toccata is fed with less work
 
-**Waits for: Paul: does the music sound right with the second patch; the same run with the original library; whether the core gets a or b below.**
-
 ## Goal
 Through AHI it takes **11.9 % of the processor** (board, `docs/board.md`): about 300 clocks for each stereo sample. All times of a picture are 1.14 times as long for it. Without, 14.3 pictures a second would be about 16 (estimate).
 
@@ -42,3 +40,7 @@ The measurement: `make TocTest` (`tools/toctest/tocTest.c`), on the board `TocTe
 - 2026-12-28, board, first patch: Paul saw what looked like a crash when Masagin started; after a reboot it started, after a wait. The changed loop cannot be the cause, it never ran. Cause not known.
   (the patch was made from the emulator's copy, 16100 bytes), and what the crash looks like. Next: Paul's own library to the PC, compare.
 - 2026-12-28, board, second patch: 89.6 ms a picture with the Toccata, 81.4 with Paula, the same program and stretch: 9.2 %. `STATS` itself said 0.0 %, which cannot be: not explained, the next program prints the ticks.
+
+## Result
+2026-12-28: way 1, on the board of Paul, who hears no difference: 9.2 % of a picture by the frame times (Paula against Toccata). The acceptance of 7 % is not reached, or not shown; the library has no more to give.
+The ways a, b and c change the core: Paul, 2026-12-28: not now, the core has builds to test first.
