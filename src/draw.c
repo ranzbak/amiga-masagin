@@ -388,6 +388,13 @@ static __attribute__((noinline)) void through_mask(const Rows *r, u8 *mask, int 
 		for (b = r->x; b < r->end; b++) {
 			s16 *const c = cells + 4 * b; u8 *const p = mask + 4 * b;
 			const u32 there = *(any32 *)p;
+			if (!(b & 3) && (!there || there == ~0u) && b + 4 <= r->end && !*(any32 *)(m + b) && !*c) {      /* mostly 16 pixels at once: one coverage, and the mask full or empty */
+				const any32 *const q = (any32 *)p;
+				if (q[1] == there && q[2] == there && q[3] == there) {
+					const int a = flags & D_READ && !there ? 0 : covered(sum);
+					if ((flags & D_NOCOLOUR || a == was) && (there || !a || !(flags & D_WRITE))) { b += 3; continue; }
+				}
+			}
 			if (!(*(any32 *)c | *(any32 *)(c + 2))) {       /* one coverage */
 				const int a = flags & D_READ && !there ? 0 : covered(sum);
 				if ((!(flags & D_READ) || there == ~0u || !a) && (!(flags & D_WRITE) || !a || a == 256)) {
