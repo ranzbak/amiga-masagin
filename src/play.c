@@ -465,13 +465,20 @@ static void picture(const DatKey *k, u32 back, f32 t)
    its moment; they share the sample lines of a row. A jump shows as copies on both sides of it. Not for shapes with a ramp: soft copies of its
    pieces would show their seams */
 static State then[6];                                   /* a record at the moments of 4 copies, of 2 */
-static void moments(const DatKey *before, const DatRec *rec, f32 t)
+enum { ENDS = 1 | 1 << 3, OF4 = 15, OF2 = 3 << 4 };     /* which of them */
+static const DatRec *of;                                /* that record, */
+static int have;                                        /* and the moments that are there */
+static void moments(const DatKey *before, const DatRec *rec, f32 t, int which)
 {
 	static const f32 at[6] = { -.375f, -.125f, .125f, .375f, -.25f, .25f };
-	const DatRec *a = rec;
+	static const DatRec *a;                         /* the one at the time before */
 	int i;
-	for (i = F16(before->nrec); i--; ) if (AT(DatRec, F32(before->rec[i]))->ent == rec->ent) a = AT(DatRec, F32(before->rec[i]));
-	for (i = 0; i < 6; i++) state_at(then + i, t + at[i] * DAT_EXPO < FF(rec->t) ? a : rec, t + at[i] * DAT_EXPO);
+	if (rec != of) {
+		of = a = rec; have = 0;
+		for (i = F16(before->nrec); i--; ) if (AT(DatRec, F32(before->rec[i]))->ent == rec->ent) a = AT(DatRec, F32(before->rec[i]));
+	}
+	for (i = 0; i < 6; i++) if ((which & ~have) >> i & 1) state_at(then + i, t + at[i] * DAT_EXPO < FF(rec->t) ? a : rec, t + at[i] * DAT_EXPO);
+	have |= which;
 }
 static int copies(const DatMesh *me)
 {
@@ -491,20 +498,19 @@ static int copies(const DatMesh *me)
 }
 static void blur(const DatKey *before, f32 t)
 {
-	const DatRec *rec = 0;
 	const int n = ndrawn;
 	int cost2 = draw_npoint * POINT + draw_rows * EDGEROW, cost4 = cost2, most = play_blur, i, k;
-	for (i = 0; i < n; i++) if (drawn[i].mesh) {
-		if (drawn[i].rec != rec) moments(before, rec = drawn[i].rec, t);
+	for (of = 0, i = 0; i < n; i++) if (cost2 > BUDGET) return; else if (drawn[i].mesh) {
+		moments(before, drawn[i].rec, t, ENDS);
 		if ((k = drawn[i].copies = copies(drawn[i].mesh)) == 1) continue;
 		cost2 += drawn[i].points * 2 * COPYPOINT + drawn[i].rows * COPYROW; cost4 += drawn[i].points * k * COPYPOINT + drawn[i].rows * COPYROW;
 	}
 	if (cost4 > BUDGET && most > 2) most = 2;
 	if (cost2 > BUDGET) return;
-	for (i = 0, rec = 0; i < n; i++) if (drawn[i].mesh && (k = drawn[i].copies < most ? drawn[i].copies : most) > 1) {
+	for (i = 0; i < n; i++) if (drawn[i].mesh && (k = drawn[i].copies < most ? drawn[i].copies : most) > 1) {
 		const int all = k;
 		View v;
-		if (drawn[i].rec != rec) moments(before, rec = drawn[i].rec, t);
+		moments(before, drawn[i].rec, t, all == 2 ? OF2 : OF4);
 		draw_again(i, all);
 		for (k = 0; k < all; k++) {
 			const State *const s = then + (all == 2 ? 4 : 0) + k;
