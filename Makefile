@@ -7,7 +7,7 @@ WARN    = -Wall -Wextra
 M68K    = -m68060 -mhard-float -malign-int -mno-strict-align -Ofast -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns
 
 BAD     = \s(fint\.|fintx|fmovecr|f[sd]?(sin|cos|tan|etox|log|mod|rem|scale|sgl)|(mul|div)[su]\.l .*,d[0-7],d[0-7]|movep)
-CORE    = src/testpic.c
+CORE    = src/play.c src/draw.c src/lines.S src/ammx.S
 
 all: Masagin
 
@@ -17,17 +17,21 @@ NEAR    = @! $(CROSS)objdump -r $< | grep R_68K_PC32 || { echo "$<: a jump that 
 # no instruction that a 68060 or 68080 leaves to software: fmovecr, sines and the like, 64 bit mul and div, movep
 Masagin: build/masagin.elf
 	$(NEAR)
-	@! $(CROSS)objdump -d $< | grep -E '$(BAD)' || { echo "$<: not for a 68060"; false; }
+	@! $(CROSS)objdump -d $< | awk '/^[0-9a-f]+ </ { am = /<am_/ } !am' | grep -E '$(BAD)' || { echo "$<: not for a 68060"; false; }
 	$(TOOLS)/elf2hunk $< $@ > /dev/null
 build/masagin.elf: src/amiga.c $(CORE) $(wildcard src/*.h) | build
 	$(CROSS)gcc $(M68K) -fsingle-precision-constant $(WARN) -Wno-parentheses -Wno-sign-compare -Wno-misleading-indentation -Wno-pointer-sign \
 	  -Wno-volatile-register-var -Wno-unused-parameter -Wno-array-bounds -g -flto -flto-partition=one -fwhole-program \
 	  -Wl,--emit-relocs,-Ttext=0,-Map=build/masagin.map src/amiga.c $(CORE) -o $@
 dist: Masagin.zip
-Masagin.zip: Masagin build/masagin.snd
+Masagin.zip: Masagin build/masagin.snd build/masagin.dat build/Masagin.info
 	rm -rf build/dist $@; mkdir -p build/dist/Masagin
-	cp Masagin build/masagin.snd build/dist/Masagin
-	cd build/dist && nice -n 19 zip -qrX ../../$@ Masagin
+	cp Masagin build/masagin.snd build/masagin.dat build/Masagin.info build/dist/Masagin
+	cp build/Drawer.info build/dist/Masagin.info
+	cd build/dist && nice -n 19 zip -qrX ../../$@ Masagin Masagin.info
+build/Masagin.info: tools/mkicon.py build/host build/masagin.dat
+	build/host build/masagin.dat start > build/start.ppm
+	python3 -I tools/mkicon.py build/start.ppm
 test-machine: tools/machine_test.c $(wildcard src/*.h) | build
 	gcc -g -O1 -fsanitize=address,undefined -fno-sanitize-recover $(WARN) -Wno-parentheses -Wno-unused-function $< -lm -o build/machine_test
 	build/machine_test

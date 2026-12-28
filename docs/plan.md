@@ -569,8 +569,8 @@ decode of the ogg: same length to the sample, no offset (cross-correlation peak 
 **Stop.** Length equal, offset 0, lowest 10 s ratio above 20 dB for 16 bit; the numbers in the README.
 
 ### Phase 6: the Amiga program (side by side with phase 4)
-**State 2026-12-27:** the machine layer is done and merged (by the Ink session), run in FS-UAE only; board runs in
-docs/board-phase6.md. Left: the renderer in place of `test_frame()`, cards, `NOAMMX`, `NOBLUR`, scene table, icon.
+**State 2026-12-28:** done, run in FS-UAE only (so without AMMX): both displays, cards, options, scene table, icon; board runs in
+docs/board-phase6.md. 18 pictures of the RTG version compared with `build/host` at the same time: 95 to 100 % of the pixels the same bits.
 **Goal.** `Masagin` runs both paths with sound, keys, cards and statistics.
 **Files.** `src/amiga.c`, `Makefile` targets `Masagin`, `dist`. Copy and adapt, do not rewrite:
 - first choice for the whole program: `A/amiga-ink/src/amiga.c`, which has both displays in one (see docs/reuse.md);

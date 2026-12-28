@@ -23,11 +23,12 @@
 #include <proto/timer.h>
 #include <proto/utility.h>
 #pragma pack(pop)
-#include "row.h"
+#include "play.h"
 #include "copy.h"
 #include "c2p.h"
 #include "machine.h"
 #include "adpcm.h"
+#include "has_ammx.h"
 
 #define custom ((volatile struct Custom *)0xdff000)
 #define ciaa   ((volatile struct CIA *)0xbfe001)
@@ -41,7 +42,7 @@ struct Device *TimerBase;
 struct UtilityBase *UtilityBase;                /* for Stricmp() */
 static struct Library *P96Base;
 
-__attribute__((used)) static const char ver[] = "$VER: Masagin 0.1 (27.12.2026)";
+__attribute__((used)) static const char ver[] = "$VER: Masagin 0.2 (28.12.2026)";
 
 void *memset(void *d, int v, unsigned long n) { u8 *p = d; while (n--) { *p++ = v; __asm__ volatile(""); } return d; }
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *p = d; const u8 *q = s; while (n--) { *p++ = *q++; __asm__ volatile(""); } return d; }
@@ -296,6 +297,30 @@ static void music_stop(void)
 	Enable();
 }
 
+/* masagin.dat, the shapes and how they move: all of it stays in memory */
+static const char *dat_load(int say, int w, int h)
+{
+	enum { PIECE = 256 << 10 };
+	const BPTR f = Open((STRPTR)"PROGDIR:masagin.dat", MODE_OLDFILE);
+	ULONG head[2];
+	const char *err = 0;
+	char *dat = 0;
+	long done, n;
+	if (!f) return "Cannot open masagin.dat: it belongs beside the program.";
+	if (Read(f, head, 8) != 8 || head[0] != 0x4d534731 || head[1] < PIECE || head[1] > 0x4000000) err = "masagin.dat is damaged.";
+	else if (!(dat = big(head[1]))) err = "Not enough memory for the shapes.";
+	else { ((ULONG *)dat)[0] = head[0]; ((ULONG *)dat)[1] = head[1]; }
+	for (done = 8; !err && done < head[1]; done += n) {
+		if (SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) { err = "Stopped."; break; }
+		n = head[1] - done < PIECE ? head[1] - done : PIECE;
+		if (Read(f, dat + done, n) != n) { err = "masagin.dat is too short."; break; }
+		if (say) { LONG a = (done + n) / (head[1] / 100); VPrintf((STRPTR)"\rThe shapes: %ld %%", &a); Flush(Output()); }
+	}
+	if (say && dat) PutStr((STRPTR)"\n");
+	Close(f);
+	return err ? err : play_init(dat, head[1], big, w, h) ? 0 : "Not enough memory for the pictures.";
+}
+
 /* masagin.snd, a piece at a time: read, decoded, and for Paula made smaller */
 static ULONG reading, decoding;                 /* E clock ticks */
 static const char *sound_load(int say)
@@ -346,7 +371,7 @@ static struct Window *win;
 static struct ScreenBuffer *sb[3];
 static UWORD *blank;
 static int W, H;
-static volatile int quit;
+static volatile int quit, keyed, clicked;       /* F10 or Esc; any other key but F1; a mouse button */
 
 /* F1: the pictures a second in the top right corner, over the last second: "12.3" in digits of 3 x 5 on black, a dot of them
    4 pixels wide, or 2 with AGA */
@@ -429,13 +454,13 @@ static void key(void)                           /* a key from CIA-A's serial por
 	for (l = custom->vhposr >> 8, n = 0; n < 3; )   /* 3 lines, 190 us: over the 85 the keyboard needs */
 		if ((UBYTE)(custom->vhposr >> 8) != l) { l = custom->vhposr >> 8; n++; }
 	ciaa->ciacra &= ~CIACRAF_SPMODE;
-	if (k == 0x59 || k == 0x45) quit = 1; else if (k == 0x50) fps_on ^= 1;  /* F10, Esc; F1 */
+	if (k == 0x59 || k == 0x45) quit = 1; else if (k == 0x50) fps_on ^= 1; else if (!(k & 0x80)) keyed = 1;
 }
 static void mouse(void)                         /* a mouse button pressed, not one held from the start */
 {
 	static int held = -1;
 	int m = !(ciaa->ciapra & CIAF_GAMEPORT0) || !(custom->potinp & 0x400);
-	if (m && !held) quit = 1;
+	if (m && !held) clicked = 1;
 	held = m;
 }
 static __attribute__((used)) int lev2(void)     /* 1: not the CIA, the OS's servers take it (an expansion on INT2) */
@@ -578,16 +603,65 @@ static ULONG black(int b, int high)             /* all of a buffer; the ticks it
 	return eclock() - t0;
 }
 
+static int aga;
+static ULONG drawing, showing;                  /* E clock ticks */
+static int picture(int b, int card, float t)    /* into buffer b and on the screen; card: 1 the first, 2 the last. 0: not now */
+{
+	const ULONG t0 = eclock();
+	const Row row = aga ? row_aga : row_rtg;
+	struct RenderInfo ri;
+	LONG lock = 0;
+	ULONG t1;
+	if (aga) tobm = sb[b]->sb_BitMap;
+	else {
+		if (!(lock = p96LockBitMap(sb[b]->sb_BitMap, &ri))) { WaitTOF(); return 0; }
+		to = ri.Memory + top * (long)ri.BytesPerRow; tobpr = ri.BytesPerRow; to_was = was[b];
+	}
+	if (card) play_card(card == 2, row); else play_frame(t, row);
+	t1 = eclock(); drawing += t1 - t0;
+	if (aga) show(b);
+	else {
+		p96UnlockBitMap(sb[b]->sb_BitMap, lock);
+		while (!ChangeScreenBuffer(scr, sb[b])) WaitTOF();
+	}
+	showing += eclock() - t1;
+	return 1;
+}
+static void events(void)                        /* with the OS off key() and mouse() do this */
+{
+	struct IntuiMessage *m;
+	if (own) return;
+	if (SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) quit = 1;
+	while ((m = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+		if (m->Class == IDCMP_RAWKEY && !(m->Qualifier & IEQUALIFIER_REPEAT)) {
+			if (m->Code == 0x59 || m->Code == 0x45) quit = 1;
+			else if (m->Code == 0x50) fps_on ^= 1;
+			else if (!(m->Code & IECODE_UP_PREFIX)) keyed = 1;
+		}
+		if (m->Class == IDCMP_MOUSEBUTTONS && !(m->Code & IECODE_UP_PREFIX)) clicked = 1;
+		ReplyMsg((struct Message *)m);
+	}
+}
+static void card(int b, int which)              /* stays until a key or a mouse button */
+{
+	keyed = clicked = 0;
+	while (!quit && !picture(b, which, 0)) events();
+	while (!quit && !keyed && !clicked) { events(); if (!own) WaitTOF(); }
+	keyed = clicked = 0;
+}
+
 /* not inlined: it saves FPU registers before its first line, so go() looks for the FPU */
-static __attribute__((noinline)) const char *run(int stats, long start, long secs, int useaga, int usepaula, int full, int say)
+static __attribute__((noinline)) const char *run(int stats, long start, long secs, int noammx, int useaga, int usepaula, int say)
 {
 	struct TagItem mt[] = {
 		{ TAG_P96(3), 640 }, { TAG_P96(4), 480 }, { TAG_P96(5), 16 },   /* width, height, depth */
 		{ TAG_P96(1), 1UL << 10 | 1UL << 4 }, { TAG_DONE, 0 } };        /* RGBFB_R5G6B5, or its PC order */
 	static ULONG grey[2 + 3 * 256];
-	ULONG id = INVALID_ID, t0, t1, ft, drawing = 0, showing = 0, begin, wiping = 0, drift[2] = { 0, 0 };
+	ULONG id = INVALID_ID, t0, ft, begin, wiping = 0, drift[2] = { 0, 0 };
+	static struct { ULONG n, all, draw, copy; } scene[16];          /* STATS: pictures, and ticks */
+	const int cards = !stats && !secs;
 	long drawn = 0, fn = 0, i;
-	int b, aga, high;
+	int b, high, viaahi;
 	const char *err;
 	float t = 0;
 
@@ -595,6 +669,7 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 	TimerBase = treq.tr_node.io_Device;
 	{ struct EClockVal v; efreq = ReadEClock(&v); }
 	per = efreq > 712000 ? 162 : 161;               /* NTSC, PAL */
+	ammx = !noammx && has_ammx();
 	from = start;
 	if (!useaga && (P96Base = OpenLibrary((STRPTR)"Picasso96API.library", 2))) id = p96BestModeIDTagList(mt);
 	aga = id == (ULONG)INVALID_ID;
@@ -608,7 +683,7 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 	top = (high - H) / 2;
 
 	if (!aga && !usepaula) ahi_open();
-	if ((err = sound_load(say))) return err;
+	if ((err = dat_load(say, W, H)) || (err = sound_load(say))) return err;
 	if (!ahi) {
 		block0 = start * RATE / BLOCK;  /* a whole block: up to 20 ms earlier */
 		from = block0 * (float)BLOCK / RATE;
@@ -645,24 +720,16 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 	if (!ahi && !paula_start()) return "Both CIA-B timers are in use.";
 	if (aga && !sys_off()) return "Cannot take over the display.";
 	for (b = 0; b < 3; b++) wiping += black(b, high);       /* the borders stay so; and how fast plain writes are */
-	if (!music_start()) return "AHI does not play.";
+	b = 0;
+	if (cards) card(++b, 1);
+	if (!quit && !music_start()) return "AHI does not play.";
 	timed = stats;
-	b = 0; ft = begin = eclock();
+	drawing = showing = 0;
+	ft = begin = eclock();
 
-	while (!quit) {
-		if (!own) {
-			struct IntuiMessage *m;
-			if (SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) break;
-			while ((m = (struct IntuiMessage *)GetMsg(win->UserPort))) {
-				if (m->Class == IDCMP_RAWKEY) {
-					if (m->Code == 0x59 || m->Code == 0x45) quit = 1;       /* F10, Esc */
-					else if (m->Code == 0x50 && !(m->Qualifier & IEQUALIFIER_REPEAT)) fps_on ^= 1;
-				}
-				if (m->Class == IDCMP_MOUSEBUTTONS && !(m->Code & IECODE_UP_PREFIX)) quit = 1;
-				ReplyMsg((struct Message *)m);
-			}
-			if (quit) break;
-		}
+	while (events(), !quit && !clicked) {
+		const ULONG d0 = drawing, c0 = copying;
+		int k;
 		if (!drift[0] && !ahi && !own) drift[0] = os_clock() - cia_clock();
 		t = music_time();
 		if (t >= frames / 44100.f || (secs && t >= start + secs)) break;
@@ -670,35 +737,31 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 		if (t0 - ft >= efreq) { fps_set((drawn - fn) * 10. * efreq / (t0 - ft) + .5); ft = t0; fn = drawn; }
 		b = b == 2 ? 0 : b + 1;
 		if (timed) timed = 1 + (drawn & 7);
-		if (aga) {
-			tobm = sb[b]->sb_BitMap;
-			test_frame(t, W, H, full, row_aga);
-			t1 = eclock(); drawing += t1 - t0;
-			show(b);
-		} else {
-			struct RenderInfo ri;
-			const LONG lock = p96LockBitMap(sb[b]->sb_BitMap, &ri);
-			if (!lock) { WaitTOF(); continue; }
-			to = ri.Memory + top * (long)ri.BytesPerRow; tobpr = ri.BytesPerRow; to_was = was[b];
-			test_frame(t, W, H, full, row_rtg);
-			t1 = eclock(); drawing += t1 - t0;
-			p96UnlockBitMap(sb[b]->sb_BitMap, lock);
-			while (!ChangeScreenBuffer(scr, sb[b])) WaitTOF();
-		}
-		showing += eclock() - t1; drawn++;
+		if (!picture(b, 0, t)) continue;
+		drawn++;
+		k = t / PLAY_SCENE; if (k > 15) k = 15;
+		scene[k].n++; scene[k].all += eclock() - t0; scene[k].copy += copying - c0; scene[k].draw += drawing - d0 - (copying - c0);
 	}
 	begin = eclock() - begin;
+	if (cards && !quit && !clicked) card(b == 2 ? 0 : b + 1, 2);
 	if (!ahi && !own) drift[1] = os_clock() - cia_clock();
 	sys_on();
-	i = ahi != 0;
+	viaahi = ahi != 0;
 	music_stop();
 	if (stats && drawn) {
-		LONG a[6];
+		LONG a[7];
 		#define TENTHS(at, n) (a[at] = (n), a[at + 1] = a[at] % 10, a[at] /= 10)
 		#define MS(e, n) (LONG)(1e4 * (e) / efreq / (n) + .5)
-		a[0] = (LONG)(aga ? "AGA" : "Picasso96"); a[1] = W; a[2] = H; a[3] = (LONG)(full ? "every pixel changes" : "flat areas");
-		TENTHS(4, (LONG)(10. * efreq * drawn / begin + .5));
-		VPrintf((STRPTR)"%s %ldx%ld, %s: %ld.%ld pictures a second\n", a);
+		for (i = 0; i < 16; i++) if (scene[i].n) {
+			static const char *const names[16] = { PLAY_SCENES };
+			a[0] = (LONG)names[i];
+			TENTHS(1, (LONG)(10. * efreq * scene[i].n / scene[i].all + .5));
+			TENTHS(3, MS(scene[i].draw, scene[i].n)); TENTHS(5, MS(scene[i].copy, scene[i].n));
+			VPrintf((STRPTR)"%-16s %3ld.%ld a second, drawing %3ld.%ld ms, copying %3ld.%ld ms\n", a);
+		}
+		a[0] = (LONG)(aga ? "AGA" : "Picasso96"); a[1] = W; a[2] = H; a[3] = (LONG)(ammx ? "AMMX" : "C"); a[4] = (LONG)(play_blur > 1 ? "blur" : "no blur");
+		TENTHS(5, (LONG)(10. * efreq * drawn / begin + .5));
+		VPrintf((STRPTR)"%s %ldx%ld, %s, %s: %ld.%ld pictures a second\n", a);
 		TENTHS(0, MS(drawing - copying, drawn));
 		VPrintf((STRPTR)"  drawing        %4ld.%ld ms a picture\n", a);
 		TENTHS(0, MS(copying, drawn));
@@ -710,9 +773,11 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 		VPrintf((STRPTR)"  plain writes there %ld.%ld MB a second\n", a);
 		TENTHS(0, MS(reading, 1000)); TENTHS(2, MS(decoding, 1000));
 		VPrintf((STRPTR)"  the sound: read in %ld.%ld s, decoded in %ld.%ld s\n", a);
-		a[0] = (LONG)(i ? ahiname : "Paula"); TENTHS(1, (LONG)(10 * t));
+		a[0] = (LONG)(viaahi ? ahiname : "Paula"); TENTHS(1, (LONG)(10 * t));
 		VPrintf((STRPTR)"  played by %s, up to second %ld.%ld\n", a);
 		if (drift[1]) { a[0] = drift[1] - drift[0]; a[1] = begin; VPrintf((STRPTR)"  its timer against the E clock: %ld ticks off in %ld\n", a); }
+		a[0] = draw_lost;
+		VPrintf((STRPTR)"  shapes left out for want of room: %ld\n", a);
 	}
 	return 0;
 }
@@ -740,7 +805,7 @@ int go(void)
 	struct Process *pr;
 	struct Message *wb = 0;
 	struct RDArgs *ra = 0;
-	LONG arg[6] = { 0 };
+	LONG arg[7] = { 0 };
 	const char *err = 0;
 	int rc = 20;
 
@@ -751,15 +816,18 @@ int go(void)
 	GfxBase = (struct GfxBase *)OpenLibrary((STRPTR)"graphics.library", 39);
 	if (DOSBase && IntuitionBase && GfxBase) {
 		UtilityBase = (struct UtilityBase *)DOSBase->dl_UtilityBase;
-		if (!wb && !(ra = ReadArgs((STRPTR)"STATS/S,FROM/N,TIME/N,AGA/S,PAULA/S,FULL/S", arg, NULL))) PrintFault(IoErr(), (STRPTR)"Masagin");
+		if (!wb && !(ra = ReadArgs((STRPTR)"STATS/S,FROM/N,TIME/N,NOAMMX/S,NOBLUR/S,AGA/S,PAULA/S", arg, NULL))) PrintFault(IoErr(), (STRPTR)"Masagin");
 		else {
 			const BYTE pri = pr->pr_Task.tc_Node.ln_Pri;
 			const long start = arg[1] ? *(LONG *)arg[1] : 0, secs = arg[2] ? *(LONG *)arg[2] : 0;
-			err = start < 0 || start > 1000 || secs < 0 ? "FROM and TIME are seconds." :
+			const BPTR con = wb ? Open((STRPTR)"CON:0/20/400/60/Masagin", MODE_NEWFILE) : 0, old = con ? SelectOutput(con) : 0;     /* loading takes a minute */
+			if (arg[4]) play_blur = 1;
+			err = start < 0 || start >= PLAY_LEN || secs < 0 ? "FROM and TIME are seconds, and the song has 474." :
 			      /* bit 7: AFF_68060. FPU40: on a 68060 its library sets it, and switches the FPU on */
 			      !(SysBase->AttnFlags & (AFF_68040 | 1 << 7)) || !(SysBase->AttnFlags & AFF_FPU40) ?
-			      "Masagin needs a 68080, or a 68040 or 68060 with an FPU and its library." : run(arg[0] && !wb, start, secs, arg[3], arg[4], arg[5], !wb);
+			      "Masagin needs a 68080, or a 68040 or 68060 with an FPU and its library." : run(arg[0] && !wb, start, secs, arg[3], arg[5], arg[6], !wb || con);
 			cleanup();
+			if (con) { SelectOutput(old); Close(con); }
 			SetTaskPri((struct Task *)pr, pri);
 			rc = err ? 10 : 0;
 			if (err && !wb) { PutStr((STRPTR)err); PutStr((STRPTR)"\n"); }
