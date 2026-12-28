@@ -35,6 +35,14 @@ test-machine: tools/machine_test.c $(wildcard src/*.h) | build
 build:
 	mkdir -p $@
 
+# the demo's own code on the PC: src/host.c says how to call it
+RENDER  = src/play.c src/draw.c
+HOST    = gcc -g -DHOST -ffast-math -fsingle-precision-constant $(WARN) -Wno-parentheses -Wno-unused-function src/host.c $(RENDER) -lm
+build/host: src/host.c $(RENDER) $(wildcard src/*.h) | build
+	$(HOST) -O2 -o $@
+build/host_san: src/host.c $(RENDER) $(wildcard src/*.h) | build
+	$(HOST) -O1 -fsanitize=address,undefined -fno-sanitize-recover -o $@
+
 # sound: the song from the PC release, decoded, and as ADPCM for the Amiga
 build/masagin.ogg: tools/msgfmt.py $(PAK) | build
 	python3 -I -c 'import sys; sys.path.insert(0, "tools"); import msgfmt; open(sys.argv[2], "wb").write(msgfmt.Pak(sys.argv[1]).get("masagin.ogg"))' $(PAK) $@
