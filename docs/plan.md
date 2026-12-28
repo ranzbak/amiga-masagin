@@ -129,6 +129,10 @@ interiors. `masagin.pak` is 19 MB: song 6.07 MB (Ogg Vorbis, 44.1 kHz stereo), s
 A full screen is 230.4 thousand pixels. "Pixels drawn" counts every pixel of every shape, hidden or not.
 "Edge rows" is the number of (edge, pixel row) pairs: the work of a scan converter.
 
+**What the finished file asks for is in `tools/README.md`**, counted at the right size of scenes 5 to 16 and with detail levels:
+over the whole demo 2,082/7,172/15,956 edges on the picture instead of 5,114/18,590/43,965, and 8,350/45,561/158,654 edge rows
+instead of 7,320/39,281/158,052, more because shapes with gradients are in pieces.
+
 Whole demo: visible entities 5/27/113, outline edges 5114/18590/43965, outline rows 7320/39281/158052, pixels
 157k/639k/1846k. Triangle rows are 1.9 times the outline rows. Mean visible entities per picture 11.6, mean
 meshes 54.5.
@@ -236,8 +240,10 @@ Whole demo, RTG without blur: median 27.3, 1 % of the samples below 15. With eve
 
 The rules, in the order they are applied. All of them look only at the content of the picture, never at the
 clock, so the picture at time t stays the same on every machine:
-1. **Hidden shapes are removed by the PC tool.** A shape of which no pixel survives in a key and in the next key
-   is not written to that key. The crude row test of 2.3 already finds 18-46 % in scenes 3, 6, 7, 8 and 14.
+1. **Hidden shapes are removed by the PC tool.** A shape is left out while it is hidden or off the picture, and only from
+   1/30 s after it was last seen until 1/30 s before it is seen again (4.1). It takes away 27 % of the shapes in scene 3,
+   39 % in 11, 49 % in 16, 19 % in 12, about 9 % in 7 and 9 and next to nothing elsewhere: 2.3 counted hidden pixels, but
+   in scenes 6, 8 and 14 a part of each shape shows.
 2. **Samples per row follow the edge rows of the picture**: 4 below 20,000 rows, 2 below 60,000, else 1
    (thresholds to be set from phase 0). This is what holds turbulences at 17.
 3. **Blur copies fall to 1** when the picture's edge rows or the summed bounding-box area of its meshes exceed a
@@ -250,9 +256,9 @@ clock, so the picture at time t stays the same on every machine:
 ## 4. The design
 
 ```
-PC:     masagin.pak --tools/bake.py--> masagin.dat   (shapes as outlines, 30 keys a second)
+PC:     masagin.pak --tools/bake.py--> masagin.dat   (shapes as outlines, and their movement)
         song (ogg)  --tools/mkmusic--> masagin.snd   (4-bit ADPCM)
-Amiga:  load both -> music time t -> two keys -> interpolate -> transform outlines -> coverage per shape
+Amiga:  load both -> music time t -> two records of each shape -> interpolate -> transform outlines -> coverage per shape
         -> blend into a band of rows -> RGB565 to the card  |  palette index -> c2p -> bitplanes
 ```
 
@@ -267,22 +273,37 @@ writes `masagin.dat`:
   one ramp does not fit within 8/255 is split by the tool into connected pieces that do fit; a piece can be as
   small as one triangle, for which the ramp is exact. Pieces are drawn without soft edges, so that neighbours
   leave no seam;
-- per key (30 a second, 14,234 keys) the background colour and one record per visible entity, in drawing order:
-  the 3x3 matrix from model to screen (6 numbers, 9 when the camera is tilted), a pivot point, the colour matrix
-  when it is not the identity, and the growth parameters when the shape is partly grown.
+- per shape a **chain of records** in time: the 3x3 matrix from model to screen (6 numbers, 9 when the camera is
+  tilted), a pivot point, the colour change when there is one, and the growth parameters when the shape is partly grown.
+  The Amiga goes straight from one record to the next;
+- **keys**: at some moment the background colour and the list of what is drawn, in drawing order, each with its record.
 
-The Amiga interpolates the records of two keys linearly. The tool evaluates the true midpoint of every pair; where
-the interpolation would be off by more than half a pixel, or an entity exists in one key only, the record is
-marked "step" and is not interpolated.
-
-Estimated size: outlines about 4 MB, keys about 8 MB (11.6 visible entities x about 48 bytes x 14,234) [E].
-If the keys pass 16 MB, bake 20 keys a second instead.
+`src/data.h` is the format and says exactly how to read it. Decided with measurements in phase 2, against the first plan
+of 30 keys a second with all shapes in each and a mark "step" where interpolation fails:
+- **30 keys a second are not enough.** 11,663 of 163,328 records were off by more than half a pixel between two keys, 1,920 by
+  more than 8, and marking them "step" shows: 31 of the 96 test pictures were off by 1.0 or more. With 120 it was
+  still 13 of 96, because things begin, end and jump between two keys. So a record stands at any moment (in ticks of
+  1/3840 s): the baker halves the time between two until the interpolation is right within 1/8 pixel and 2 of 255 in every
+  colour, and then leaves out what is not needed. A jump is two records one tick apart. There is no "step" any more.
+- **A chain per shape**, not all shapes in each key: one fast shape made the baker repeat all the others. The movement
+  went from 17.9 MB to 10.3 MB, although it is four times as exact.
+- **Half a pixel is too much** where many edges meet, black on white: four test pictures were off by 1.1 to 1.6 for that alone.
+- **Hidden shapes** are judged at every 1/60 s with boxes swept over the moments before and after, and stay
+  in the lists 1/30 s longer on both sides. The Amiga may draw any moment, and a blurred picture finds the same shapes in
+  the lists of all its moments.
+- **Pivot and matrix** are 32-bit floats made from the engine's long numbers. Beyond 10 million pixels for a model unit the
+  file has a smaller matrix, right in the middle of the picture: 64 records. In 60 of them no edge shows or the shape is a dot; the
+  other four are two shapes at 61.35 s, where the picture is still right within 0.17.
+- **Colours blink at once.** One byte in the record says when between two records the colour changes.
+- **Outlines** come from the triangles' edges: those inside a shape cancel, and where triangles overlap the outline goes
+  round twice. No mesh had to stay triangles. Corners are put on the 16-bit grid along their edges: with plain
+  rounding the thin rays at 270.77 s were 1/50 pixel off, which alone made a difference of 1.56.
 
 **Rejected: compiling the scripts to tables and evaluating them on the Amiga** (the starting proposal). The
 evaluator would have to reproduce 32-bit float rounding, the rescaling at zoom factor 64, springs stepped at
 1/1920 s, 3,497 random numbers in the right order and the frozen parent copies. I measured that plain doubles are
 not enough (blank frames). Baking leaves all of that in the one implementation that is already checked against
-the video, makes the Amiga side a player, and costs 8 MB and about 7 s of loading [E].
+the video, makes the Amiga side a player, and costs 10.3 MB and about 9 s of loading [E].
 
 **Rejected: triangles.** Twice the rows for the same number of edges, and soft edges would show seams inside
 every shape. Triangles are used only for partly grown shapes, where each triangle is first clipped by the two
@@ -366,11 +387,11 @@ Also dropped: the PC loader animation (`loader.msg.o`), 1280x720 (four times the
 | | size | |
 |---|---|---|
 | `Masagin` (program) | under 200 KB | [E] |
-| `masagin.dat` | about 12 MB | [E] |
+| `masagin.dat` | 14.0 MB | measured |
 | `masagin.snd` | 20.9 MB | computed from the measured length |
-| fast RAM while running | about 100 MB (samples 84, data 12, renderer 2); 121 MB while the ADPCM file is still loaded | [E]; the board has 240 MB |
+| fast RAM while running | about 100 MB (samples 84, data 14, renderer 2); 121 MB while the ADPCM file is still loaded | [E]; the board has 240 MB |
 | chip RAM | AGA: 3 screens of 58 KB; Paula: 2 rings of 8.6 KB | [E] |
-| start-up | about 29 s loading (33 MB at 1.1-1.2 MB/s, measured on an older core) + about 13 s decoding | [E] |
+| start-up | about 31 s loading (35 MB at 1.1-1.2 MB/s, measured on an older core) + about 13 s decoding | [E] |
 
 ### 4.7 The program
 `Masagin [STATS] [FROM seconds] [TIME seconds] [NOAMMX] [NOBLUR] [AGA] [PAULA]`. A start card and an end card with
@@ -427,7 +448,7 @@ At most 2 simulations at once.
 well a frame matches the video.
 **Files.** Copy from `~/.cache/masagin/plan/` to `tools/`: `msgfmt.py` (pak, script and model readers),
 `models.py`, `engine.py` (class `World`: `frame(t)`, `rel()`, `viewproj()`), `dump.py` (`draw_list()`,
-`write_dump()`, `render()`), `rast.c`. Remove the counting code from `rast.c` and `dump.py`; keep what draws.
+`shapes()`, `raster()`, `render()`), `rast.c`. Remove the counting code from `rast.c` and `dump.py`; keep what draws.
 New: `tools/cmpvideo.py`, `tools/README.md`, `Makefile` targets `ref` and `cmpvideo`.
 Inputs stay outside the repository: `~/.cache/masagin/pc/masagin.pak`, `~/.cache/masagin/masagin.mp4`
 (1280x720, 60 fps; its sound is the song delayed by 9.6 ms).
@@ -448,25 +469,7 @@ that had ended also ran its "set background"); the red shape at 100 s flashes, a
 **Goal.** The baked data file and a second, independent reader that proves it complete.
 **Files.** `tools/bake.py`, `tools/datview.py`, `src/data.h` (the format, the one definition both sides use),
 `tools/cards.py` (the two cards as outlines from DINish via fontTools), `Makefile` target `build/masagin.dat`.
-**Format** (big-endian, offsets from the start of the file, everything 4-byte aligned):
-```
-head:   u32 'MSG1', size; u16 nmodel, nent; u32 nkey; u16 keyhz (30), w (640); f32 exposure (1/30);
-        u32 offsets of: model table, entity table, key index (nkey x u32), start card, end card
-entity: u16 model, flags                      flags = the verb's flags, values as in SRC/libs/msglib/constants.hpp
-model:  u16 nmesh, pad; u32 mesh[nmesh]
-mesh:   u16 mflags (1 ramp, 2 growable, 4 hard edges); u16 nlod; f32 ox, oy, scale   (model x = ox + scale * ix)
-        s16 bbox[4]; f32 hsla[4]; u32 lod[nlod]; u32 tris; u32 ramp
-lod:    f32 tol (model units); u16 nring, npoint; u16 ringlen[nring]; s16 xy[npoint][2]   (inside on the left)
-tris:   u16 npoint, ntri; { s16 x, y; u16 u, v; }[npoint] (u, v x 32768); u16 index[ntri][3]
-ramp:   s16 xy[3][2]; f32 hsla[3][4]
-key:    u8 bg[3], pad; u16 nrec, pad; records
-record: u16 entity; u16 bits (1 tilt, 2 colour matrix, 4 partly grown, 8 step); s16 pivot[2];
-        f32 m[6]; f32 w[3] if tilt; f32 col[16] if colour matrix; f32 grow[4] (g, gy, gz, gw) if partly grown
-        screen x = m0*(ix-px) + m1*(iy-py) + m2, y = m3.. m5, divided by w0*(ix-px) + w1*(iy-py) + w2 if tilt;
-        in pixels of a 640x360 picture
-```
-The pivot is the model point nearest the middle of the screen, so that 32-bit floats keep sub-pixel precision
-when a shape is enlarged a million times.
+**Format**: `src/data.h`, which replaces the sketch that stood here.
 **Work.** Rings: chain the outline edges of each mesh into closed rings with the inside on the left. Verify per
 mesh that filling the rings (non-zero winding) gives the same pixels as its triangles in `rast.c`; a mesh that
 fails (overlapping triangles) is listed and, if any exist, kept as one-triangle rings. Detail levels: tolerance
@@ -480,6 +483,8 @@ with `rast.c`.
 `dump.py`, mean absolute difference per frame.
 **Stop.** All 96 below 1.0 (of 255); the file sizes are printed and written into the README; outlines + keys
 under 20 MB, else bake at 20 keys a second and say so.
+**Result.** Done 2026-12-28, see `tools/README.md`: median 0.171, worst 0.926, 14.0 MB. What differs from this
+text is in 4.1.
 
 ### Phase 3: player and renderer in C, on the PC
 **Goal.** The Amiga's code, complete except for the machine layer, running on the PC and matching the reference.
@@ -638,7 +643,8 @@ Further risks, no decision needed:
 - Every fps figure rests on estimated loop costs until phase 0; the doubled-cost column of 3.2 is the honest
   lower bound for now.
 - Chip RAM write speed, AHI CPU load and card read speed on the current core are unmeasured.
-- Meshes whose triangles overlap would fill differently as outlines; phase 2 detects them per mesh.
+- In 24 of the 1,541 meshes triangles overlap. As outlines they fill once, where the original draws twice. It shows only
+  where such a mesh is translucent: one by its own colour, in scene 1, over 5 % of its area.
 - Coverage per shape is not the original's accumulation of whole pictures: where two moving shapes overlap, the
   blur differs slightly [E].
 
