@@ -3,8 +3,8 @@
 #include "play.h"
 
 enum { GROWPOINTS = 5000, CUTS = 1000,          /* of one mesh; points where the ends of growing cut its triangles */
-       POINT = 250, EDGEROW = 200, COPYPOINT = 220, COPYROW = 80,       /* clocks on the board, about, for what a picture has and what copies add */
-       BUDGET = 4700000 };                      /* so many leave 15 pictures a second: more than this, and there are fewer copies, or none */
+       SHAPE = 4000, POINT = 350, TRIANGLE = 200, CUT = 2050, EDGEROW = 45, PIXEL = 1, MIXED = 3, COPY = 11000, COPYROW = 45,  /* clocks, about, for what a picture has: docs/bench.md */
+       BUDGET = 5500000 };                      /* so many leave 15 pictures a second: more than this, and there are fewer copies, or none */
 #define FINE   (.35f * PIX)                     /* how far off an outline may be */
 #define SOFT   .5f                              /* grow[2] less than this: the end of the shape is soft */
 #define STEP   (1.5f / 3840)                    /* s: two records closer than this are a jump */
@@ -24,8 +24,8 @@ static f32 abs_(f32 x) { return __builtin_fabsf(x); }
 #define SIZE(f) (BITS(f) & 0x7fffffff)
 static const u8 *file;
 #define AT(type, offset) ((const type *)(file + (offset)))
-static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int points, rows, copies; } drawn[MAXSHAPE];     /* the shapes at t; mesh 0: not to be blurred */
-static int ndrawn;
+static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int made, rows, copies; } drawn[MAXSHAPE];       /* the shapes at t; mesh 0: not to be blurred; made: clocks for its points */
+static int ndrawn, made;                        /* made: of all, and for the pixels */
 
 /* the triangles of growing shapes all the same way round, and without those that are a line; here, for it takes as long as to draw them */
 static void turn(const DatHead *head)
@@ -359,7 +359,7 @@ static f32 softness(const Corner *p, const Corner *q, const Corner *r)
    lies between its two halves, strip[0] to [low] and [high] to the end. It is places in moved[]: the points of the mesh, then those of cuts */
 static Pt moved[GROWPOINTS + CUTS];
 static u16 strip[GROWPOINTS];
-static int low, high = GROWPOINTS, ncut;
+static int low, high = GROWPOINTS, ncut, cuts;
 static void strip_end(void)
 {
 	const int n = low + GROWPOINTS - high;
@@ -418,7 +418,7 @@ static int ends(int *j, const Corner *c, f32 more)
 					Pt *const now = moved + GROWPOINTS + ncut, *at = now;
 					now->x = cut_off(x * by); now->y = cut_off(y * by);
 					do at--; while (at > now - 8 && at >= moved + GROWPOINTS && (at->x != now->x || at->y != now->y));
-					if (at < moved + GROWPOINTS || at == now - 8) { at = now; ncut++; }
+					if (at < moved + GROWPOINTS || at == now - 8) { at = now; ncut++; cuts++; COUNT(T_CUT, 1); }
 					if (k) { l = three; kept[l].a = a; kept[l].b = b; kept[l].at = at - moved; }
 					else { made[two].x = x; made[two].y = y; made[two].w = w; made[two].d[1] = a->d[1] + (b->d[1] - a->d[1]) * f; to[m].c = made + two++; }
 					to[m++].at = at - moved;
@@ -566,18 +566,22 @@ static void points(const DatMesh *me, const DatLod *l, const State *s, const Vie
 }
 static void shape(int mode, int flags, const f32 *c, const f32 *plane, const DatRec *rec, const DatMesh *me, const DatLod *l, const State *s, const View *v)
 {
-	const int before = draw_npoint, rows = draw_rows;
+	const int before = draw_npoint, rows = draw_rows, times = s->bits & D_GROW && s->grow[2] < SOFT ? 4 : 1;
 	int k;
 	const int alpha = cut_off(c[3] * 256 + .5f), i = draw_shape(mode == ALPHA && alpha > 254 ? OPAQUE : mode, flags, to_565(c), alpha);
 	if (i < 0) return;
 	drawn[i].rec = rec; drawn[i].mesh = plane ? 0 : me; drawn[i].lod = l;
 	ndrawn = i + 1;
-	if (s->bits & D_GROW && s->grow[2] < SOFT) {
+	cuts = 0;
+	if (times > 1) {
 		static View w;
 		draw_again(i, 4);
 		for (k = 0; k < 4; k++) if (view(&w, s, me, draw_down(4, k) + .5f)) points(me, l, s, &w, k * .25f - .375f);
 	} else points(me, l, s, v, 0);
-	drawn[i].points = draw_npoint - before; drawn[i].rows = draw_rows - rows;
+	drawn[i].rows = draw_rows - rows;
+	drawn[i].made = (draw_npoint - before) / times * POINT + (s->bits & D_GROW ? F16(AT(DatTris, F32(me->tris))->ntri) * TRIANGLE + cuts / times * CUT : 0);
+	made += drawn[i].made * times + cut_off((limit(v->x1, 0, to_right) - limit(v->x0, 0, to_right)) * (limit(v->y1, 0, to_low) - limit(v->y0, 0, to_low)) * (1.f / PIX / PIX))
+		 * (plane || alpha < 255 || mode != ALPHA || flags & (D_READ | D_WRITE) ? MIXED : PIXEL);
 	if (plane) draw_ramp(plane);
 }
 /* split: other shapes of the entity are in pieces. The facets of the gems lie side by side like pieces, and some of them are a shape of their own */
@@ -620,7 +624,7 @@ static void picture(const DatKey *k, u32 back, f32 t)
 {
 	const int n = F16(k->nrec);
 	int i, j, split;
-	draw_begin(back); ndrawn = 0; to_right = draw_w * PIX; to_low = draw_h * PIX; zoom = draw_w * (PIX / 640.f);
+	draw_begin(back); ndrawn = made = 0; to_right = draw_w * PIX; to_low = draw_h * PIX; zoom = draw_w * (PIX / 640.f);
 	for (i = 0; i < n; i++) {
 		const DatRec *const rec = AT(DatRec, F32(k->rec[i]));
 		const DatEnt *const e = AT(DatEnt, F32(AT(DatHead, 0)->ents)) + F16(rec->ent);
@@ -676,11 +680,11 @@ static int copies(const DatMesh *me)
 static void blur(const DatKey *before, f32 t)
 {
 	const int n = ndrawn;
-	int cost2 = draw_npoint * POINT + draw_rows * EDGEROW, cost4 = cost2, most = play_blur, i, k;
+	int cost2 = made + n * SHAPE + draw_rows * EDGEROW, cost4 = cost2, most = play_blur, i, k;
 	for (of = 0, i = 0; i < n; i++) if (cost2 > BUDGET) return; else if (drawn[i].mesh) {
 		moments(before, drawn[i].rec, t, ENDS);
 		if ((k = drawn[i].copies = copies(drawn[i].mesh)) == 1) continue;
-		cost2 += drawn[i].points * 2 * COPYPOINT + drawn[i].rows * COPYROW; cost4 += drawn[i].points * k * COPYPOINT + drawn[i].rows * COPYROW;
+		cost2 += (drawn[i].made + COPY) * 2 + drawn[i].rows * COPYROW; cost4 += (drawn[i].made + COPY) * k + drawn[i].rows * COPYROW;
 	}
 	if (cost4 > BUDGET && most > 2) most = 2;
 	if (cost2 > BUDGET) return;
