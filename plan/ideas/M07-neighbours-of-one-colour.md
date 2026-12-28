@@ -5,3 +5,6 @@ In many scenes a good part of the shapes has the same opaque colour as the one b
 
 ## Acceptance
 Clocks by `budget.py`; the same pictures within the limits of `make test`.
+
+## Notes
+- 2026-12-28, counted for all pictures: drawing neighbours of one plain opaque colour in one pass saves 2 % (rows that two of them share, 307 clocks each); bellydub 9, evolution and betterland 5. Small: M26 first.

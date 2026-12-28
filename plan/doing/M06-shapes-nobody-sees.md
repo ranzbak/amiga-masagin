@@ -10,3 +10,4 @@ The same pictures to the last bit at any time t, with and without blur, at 640x3
 - Needs M01 and M02: measure again after the merge, the gains overlap.
 - One picture each 2 s is not enough to bake from: look at every moment, and leave a margin.
 - 2026-12-28: in work, one agent, worktree `../masagin-m06`, branch `hidden`.
+- 2026-12-28: at 63.75 to 65.75 s five gradients as large as the picture (MULTIPLY, entities 154 to 161) take 14.7 M clocks and change no pixel at 64.75 and 65.75 s (compared on the PC).
