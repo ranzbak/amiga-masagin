@@ -3,7 +3,8 @@
 #include "play.h"
 
 enum { GROWPOINTS = 5000, CUTS = 1000,          /* of one mesh; points where the ends of growing cut its triangles */
-       SHAPE = 4000, POINT = 350, TRIANGLE = 200, CUT = 2050, EDGEROW = 45, PIXEL = 1, MIXED = 3, COPY = 11000, COPYROW = 45,  /* clocks, about, for what a picture has: docs/bench.md */
+       SHAPE = 3400, LOOK = 2800, POINT = 350, TRIANGLE = 200, CUT = 2050, EDGEROW = 45, PIXEL = 1, MIXED = 3, COPY = 8300, COPYROW = 25,
+                                                /* clocks, about, for what a picture has, and to look whether a shape moves: docs/bench.md */
        BUDGET = 5500000 };                      /* so many leave 15 pictures a second: more than this, and there are fewer copies, or none */
 #define FINE   (.35f * PIX)                     /* how far off an outline may be */
 #define SOFT   .5f                              /* grow[2] less than this: the end of the shape is soft */
@@ -680,7 +681,7 @@ static int copies(const DatMesh *me)
 static void blur(const DatKey *before, f32 t)
 {
 	const int n = ndrawn;
-	int cost2 = made + n * SHAPE + draw_rows * EDGEROW, cost4 = cost2, most = play_blur, i, k;
+	int cost2 = made + n * (SHAPE + LOOK) + draw_rows * EDGEROW, cost4 = cost2, most = play_blur, i, k;
 	for (of = 0, i = 0; i < n; i++) if (cost2 > BUDGET) return; else if (drawn[i].mesh) {
 		moments(before, drawn[i].rec, t, ENDS);
 		if ((k = drawn[i].copies = copies(drawn[i].mesh)) == 1) continue;
