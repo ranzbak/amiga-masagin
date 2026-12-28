@@ -650,6 +650,23 @@ static void card(int b, int which)              /* stays until a key or a mouse 
 	keyed = clicked = 0;
 }
 
+/* STATS: what the pictures on the board wait for besides their own work */
+static ULONG spin(void)                         /* ticks for a loop in registers, a fifth of a second or so: longer by what interrupts take */
+{
+	ULONG n = 20000000;
+	const ULONG t = eclock();
+	__asm__ volatile("1: subq.l #1,%0\n bne.s 1b" : "+d"(n) : : "cc");
+	return eclock() - t;
+}
+static LONG line_ns(void *at, int write)        /* for the first long of each 64 bytes, of 512 KB: they are not in the cache */
+{
+	volatile ULONG *p = at;
+	int n = 8192;
+	const ULONG t = eclock();
+	if (write) do { *p = 0; p += 16; } while (--n); else do { (void)*p; p += 16; } while (--n);
+	return (eclock() - t) * (1e9f / 8192) / efreq;
+}
+
 /* not inlined: it saves FPU registers before its first line, so go() looks for the FPU */
 static __attribute__((noinline)) const char *run(int stats, long start, long secs, int noammx, int useaga, int usepaula, int say)
 {
@@ -657,7 +674,7 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 		{ TAG_P96(3), 640 }, { TAG_P96(4), 480 }, { TAG_P96(5), 16 },   /* width, height, depth */
 		{ TAG_P96(1), 1UL << 10 | 1UL << 4 }, { TAG_DONE, 0 } };        /* RGBFB_R5G6B5, or its PC order */
 	static ULONG grey[2 + 3 * 256];
-	ULONG id = INVALID_ID, t0, ft, begin, wiping = 0, drift[2] = { 0, 0 };
+	ULONG id = INVALID_ID, t0, ft, begin, wiping = 0, drift[2] = { 0, 0 }, busy = 0;
 	static struct { ULONG n, all, draw, copy; } scene[16];          /* STATS: pictures, and ticks */
 	const int cards = !stats && !secs;
 	long drawn = 0, fn = 0, i;
@@ -723,6 +740,7 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 	b = 0;
 	if (cards) card(++b, 1);
 	if (!quit && !music_start()) return "AHI does not play.";
+	if (stats) { spin(); busy = spin(); }   /* the sound plays by the second one */
 	timed = stats;
 	drawing = showing = 0;
 	ft = begin = eclock();
@@ -778,6 +796,12 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 		if (drift[1]) { a[0] = drift[1] - drift[0]; a[1] = begin; VPrintf((STRPTR)"  its timer against the E clock: %ld ticks off in %ld\n", a); }
 		a[0] = draw_lost;
 		VPrintf((STRPTR)"  shapes left out for want of room: %ld\n", a);
+		{ const ULONG idle = spin(); TENTHS(0, busy > idle ? (LONG)(1e3f * (busy - idle) / busy) : 0); }
+		VPrintf((STRPTR)"  the sound takes %ld.%ld %% of the processor\n", a);
+		a[0] = (LONG)mem[0]; a[1] = (LONG)mem[1]; a[2] = (LONG)scene; a[3] = (LONG)a;     /* below 01000000 the board does not cache */
+		VPrintf((STRPTR)"  shapes at %08lx, drawing at %08lx, data at %08lx, stack at %08lx\n", a);
+		a[0] = line_ns(mem[0], 0); a[1] = line_ns(mem[1], 0); a[2] = line_ns(mem[1], 1);        /* nothing is drawn any more */
+		VPrintf((STRPTR)"  64 bytes not in the cache: %ld and %ld ns to read, %ld to write\n", a);
 	}
 	return 0;
 }
