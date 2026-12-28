@@ -98,6 +98,8 @@ static f32 inside(int plane, const Corner *c)
 /* A ring goes point by point through the planes that cut it; what is left comes out as points of the shape */
 static struct { Corner first, last; f32 d0, d; int any; } cut[PLANES];
 static int cut_n;
+static Corner inner;                            /* the last point, if inner_: all planes let it through and do not know of it yet */
+static int inner_;
 static void feed(int planes, int i, const Corner *c);
 static void between(int planes, int i, const Corner *a, f32 da, const Corner *b, f32 db)        /* always from the point inside: two triangles with this edge get the same */
 {
@@ -109,6 +111,12 @@ static void between(int planes, int i, const Corner *a, f32 da, const Corner *b,
 	c.d[0] = a->d[0] + (b->d[0] - a->d[0]) * f; c.d[1] = a->d[1] + (b->d[1] - a->d[1]) * f;
 	feed(planes, i + 1, &c);
 }
+static void put(const Corner *c)
+{
+	const f32 w = 1 / c->w;
+	Pt *const to = draw_room(++cut_n);
+	if (to) { to[cut_n - 1].x = (int)(c->x * w); to[cut_n - 1].y = (int)(c->y * w); } else cut_n--;
+}
 static void feed(int planes, int i, const Corner *c)            /* through planes i and up */
 {
 	while (i < PLANES && !(planes >> i & 1)) i++;
@@ -118,15 +126,29 @@ static void feed(int planes, int i, const Corner *c)            /* through plane
 		else if ((d > 0) != (cut[i].d > 0)) between(planes, i, &cut[i].last, cut[i].d, c, d);
 		cut[i].last = *c; cut[i].d = d;
 		if (d > 0) feed(planes, i + 1, c);
-	} else {
-		const f32 w = 1 / c->w;
-		Pt *const to = draw_room(++cut_n);
-		if (to) { to[cut_n - 1].x = (int)(c->x * w); to[cut_n - 1].y = (int)(c->y * w); } else cut_n--;
-	}
+	} else put(c);
+}
+static void tell(int planes)
+{
+	int i;
+	if (inner_) for (i = 0; i < PLANES; i++) if (planes >> i & 1) { cut[i].last = inner; cut[i].d = inside(i, &inner); }
+	inner_ = 0;
+}
+/* The next point. Most lie inside of all planes, as the one before did: nothing is cut between them */
+static void feed_in(int planes, const Corner *c)
+{
+	static int was;                         /* inside, the one before */
+	const f32 far_ = GUARD * c->w;
+	const int in = c->w > DAT_NEAR && c->x < far_ && c->x > -far_ && c->y < far_ && c->y > -far_ && (!(planes >> P_ENDS) || (c->d[0] > 0 && c->d[1] > 0));
+	if (in && was && cut_n) { put(c); inner = *c; inner_ = 1; return; }
+	tell(planes);
+	feed(planes, 0, c);
+	was = in;
 }
 static void feed_end(int planes)
 {
 	int i;
+	tell(planes);
 	for (i = 0; i < PLANES; i++) if (cut[i].any) {
 		if ((cut[i].d > 0) != (cut[i].d0 > 0)) between(planes, i, &cut[i].last, cut[i].d, &cut[i].first, cut[i].d0);
 		cut[i].any = 0;
@@ -223,7 +245,7 @@ static void outline(const DatMesh *me, const DatLod *l, const View *v)
 	}
 	COUNT(T_TILTED, points);
 	for (i = 0; i < n; i++) {
-		for (k = F16(ring[i]); k; k--, p += 2) { corner(&c, m, F16(p[0]), F16(p[1])); feed(v->cut, 0, &c); }
+		for (k = F16(ring[i]); k; k--, p += 2) { corner(&c, m, F16(p[0]), F16(p[1])); feed_in(v->cut, &c); }
 		feed_end(v->cut);
 	}
 }
@@ -323,7 +345,7 @@ static void triangles(const DatMesh *me, const View *v, const f32 *grow, f32 par
 			Corner q[3];
 			for (i = 0; i < 3; i++) q[i] = c[j[i]];
 			if (part) { const f32 more = part * softness(q) * (1 / 256.f); q[0].d[0] += more; q[1].d[0] += more; q[2].d[0] += more; }
-			for (i = 0; i < 3; i++) feed(v->cut | 3 << P_ENDS, 0, q + i);
+			for (i = 0; i < 3; i++) feed_in(v->cut | 3 << P_ENDS, q + i);
 			feed_end(v->cut | 3 << P_ENDS);
 		}
 	}
