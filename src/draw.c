@@ -470,8 +470,9 @@ void draw_ramp(const float *v)
 		/* half a step more, for ramp() cuts the rest off; and in the middle of a pixel */
 		const float full = k == 1 ? 63 * 1024 : 31 * 2048, r = v[3 + k] * full, d = v[6 + k] * full;
 		const float more = (now->flags & D_HARD ? .2f : .5f) * (__builtin_fabsf(r) + __builtin_fabsf(d));    /* pixels that the shape only touches */
-		float at = v[k] * full + (k == 1 ? 512 : 1024), by = 1, lo = 1e30f, hi = -1e30f;
-		for (i = 0; i < n; i++) { const float c = p[i].x * r + p[i].y * d; if (c < lo) lo = c; if (c > hi) hi = c; }
+		float at = v[k] * full + (k == 1 ? 512 : 1024), by = 1, lo = (r < 0 ? now->x1 : now->x0) * r + (d < 0 ? now->y1 : now->y0) * d, hi = (r < 0 ? now->x0 : now->x1) * r + (d < 0 ? now->y0 : now->y1) * d;
+		/* mostly the corners of its box are all right already; then its points are, too */
+		if (at + lo * (1.f / PIX) - more < ROOM || at + hi * (1.f / PIX) + more > 65535 - ROOM) for (lo = 1e30f, hi = -1e30f, i = 0; i < n; i++) { const float c = p[i].x * r + p[i].y * d; if (c < lo) lo = c; if (c > hi) hi = c; }
 		lo = at + lo * (1.f / PIX) - more; hi = at + hi * (1.f / PIX) + more;
 		if (lo < ROOM || hi > 65535 - ROOM) {
 			const float to = lo < ROOM ? ROOM : lo > 65535 - ROOM ? 65535 - ROOM : lo, till = hi > 65535 - ROOM ? 65535 - ROOM : hi < ROOM ? ROOM : hi;
