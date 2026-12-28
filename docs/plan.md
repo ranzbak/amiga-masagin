@@ -48,7 +48,9 @@ Paths: `A` = `/home/paul/work/fpga/Xilinx/artix7`, `SRC` = `A/masagin-source/mas
   only where it is set.
 - "Growable" shapes (flag TEXTURE; `shaders.asc` 83-141): a pixel is kept where `g - u > 0` and
   `v >= gy * (1 - clamp((g - u) * gw))`, with `(g, gy, ., gw) = (1,1,1,1) * TEXTURE matrix` and u, v the
-  interpolated texture coordinates. Inside one triangle this is the intersection of two half planes.
+  interpolated texture coordinates. Inside one triangle this is the intersection of two half planes. The cut is made
+  by the alpha of a 256x256 texture, looked up at `(g - u) * gz * 64`: a hard end for almost all, but the arrows of
+  scene 4 (`gz` = 0.01) end in a soft fade [corrected in phase 1; `texels()` in `tools/rast.c`].
 - Camera (`msg.cpp` sAutoCam::Get 95-119, UpdateCam 1334-1399): position, zoom, rotation and tilt are computed
   from the CAMERA matrices of the entities that carry a camera. Tilt turns the picture plane by at most 18 degrees,
   so tilted scenes have true perspective and shapes can cross the near plane (0.125).
@@ -63,15 +65,20 @@ Paths: `A` = `/home/paul/work/fpga/Xilinx/artix7`, `SRC` = `A/masagin-source/mas
   The camera is a pure function of the entity states.
 - State that does persist:
   1. A child copies its parent's matrices only while the parent lives; afterwards it keeps the last copy
-     (`entity.cpp`, StepTime). 972 children outlive their parent [M].
+     (`entity.cpp`, StepTime). 972 children outlive their parent [M]. The last copy is from the parent's last
+     step, 0 to 16.7 ms before its end, depending on when the steps fell in that run.
   2. The background colour keeps the last value a verb set (`verb.cpp`, sSetGlobalOp).
   3. When the zoom passes a factor 64, `CheckForNormalization` (`msg.cpp` 1267-1332) rescales all MODEL and AUX0
      matrices. The original needs this because it works in 32-bit floats and the demo zooms through more than 40
      decades (zoom 1.8e-46 at 100 s [M]).
   4. LOGSCALE leaves `w = 1.000001`, a drift of 1e-6 that depends on when the rescaling happened. A quirk, not
      an effect.
-- All of it is a function of the time alone: the frozen copy of a parent is the parent evaluated at its last
-  moment. My re-implementation (`~/.cache/masagin/plan/engine.py`) evaluates any time t directly, with no stepping,
+- All of it but the last step is a function of the time alone: the frozen copy of a parent is the parent evaluated
+  shortly before its end. How shortly is chance in the original, and it shows where the parent still moves fast: the
+  camera of scene 4 is still tilting when scene 5 copies it, and that sets the size of everything from 118 s on (3.7 %
+  between the parent's very end and the run in the video). The reference takes the video's run for ten parents and
+  the mean, 1/120 s, for the others (`LAST_STEP` in `tools/engine.py`, `tools/README.md`).
+- My re-implementation (`tools/engine.py`) evaluates any time t directly, with no stepping,
   in 60-digit decimals. In doubles the same direct evaluation gives blank frames at 70, 100 and 190 s [M]: absolute
   coordinates cancel catastrophically.
 
@@ -86,12 +93,12 @@ Section 4.1 gives the reasons and the format.
 ## 2. Measured data [M]
 
 All numbers in this section come from `~/.cache/masagin/plan/measure.py` (946 sample times, every 0.5 s, the
-whole demo) on the content of the PC release, drawn at 640x360 without blur. The engine behind them was checked
-by eye against the video at 19 times in 13 of the 16 scenes (10, 20, 45, 70, 85, 100, 115, 130, 160, 190, 205, 220, 235, 265, 370, 400, 430,
-460, 471 s): geometry, colours, gradients, masks and text agree. Known differences: the video is softer (blur,
-bloom); at 370 s my background is near black and the video's is dark navy (unexplained, phase 1 resolves it); at
-100 s a large additive red shape is brighter in mine. Frames at 250, 280, 310 and 340 s were rendered but not
-looked at after the last fixes, so scenes 10, 11 and 12 (turbulences, aurevoir, readysteadygo) are unchecked. There is no numeric comparison yet (phase 1).
+whole demo) on the content of the PC release, drawn at 640x360 without blur. Phase 1 then compared the engine with
+the video at 96 times in all 16 scenes; geometry, colours, gradients, masks and text agree (numbers and the errors
+found on the way: `tools/README.md`). One of those errors had spoiled measurements: the camera's weighted mean was
+summed in floats and lost the picture at zooms below 1e-16. That made 11 of the 59 samples of mysticdub empty; its
+rows below and in 3.2 are measured again. The other scenes were not: scene 4 had one such sample of 59, and from
+118 s on the shapes were drawn 3.7 % too large.
 
 ### 2.1 Content totals
 1,586 meshes, 550,137 vertices, 558,242 triangles, 532,962 outline edges (edges that belong to one triangle
@@ -104,7 +111,7 @@ interiors. `masagin.pak` is 19 MB: song 6.07 MB (Ogg Vorbis, 44.1 kHz stereo), s
 |---|---|---|---|---|---|---|---|
 | 1 | flutepart | 6/7/8 | 12/18/18 | 7890/11483/11483 | 9754/12054/14165 | 15274/29827/52649 | 25/64/302 |
 | 2 | bellydub | 29/92/113 | 29/92/113 | 2999/7574/9599 | 4757/8285/10202 | 7086/14693/20516 | 22/41/269 |
-| 3 | mysticdub | 4/12/13 | 6/15/16 | 11424/24055/29515 | 10787/16897/24791 | 59416/86429/98139 | 363/1203/1846 |
+| 3 | mysticdub | 4/12/13 | 7/15/16 | 14919/27037/31370 | 12627/18513/24791 | 65775/86429/98139 | 415/1203/1846 |
 | 4 | stallingangle | 17/29/31 | 17/32/34 | 124/318/8786 | 3702/7460/23831 | 6713/11124/59336 | 96/151/235 |
 | 5 | sidrevival | 4/4/5 | 9/12/15 | 1090/2753/3629 | 8819/12972/15404 | 40218/57673/92835 | 254/509/815 |
 | 6 | betterland | 5/6/6 | 9/12/12 | 5755/6791/10487 | 3930/5736/6962 | 19556/35328/45359 | 830/1111/1249 |
@@ -122,8 +129,8 @@ interiors. `masagin.pak` is 19 MB: song 6.07 MB (Ogg Vorbis, 44.1 kHz stereo), s
 A full screen is 230.4 thousand pixels. "Pixels drawn" counts every pixel of every shape, hidden or not.
 "Edge rows" is the number of (edge, pixel row) pairs: the work of a scan converter.
 
-Whole demo: visible entities 5/27/113, outline edges 4958/18105/43965, outline rows 7130/39281/158052, pixels
-147k/639k/1846k. Triangle rows are 1.9 times the outline rows. Mean visible entities per picture 11.6, mean
+Whole demo: visible entities 5/27/113, outline edges 5114/18590/43965, outline rows 7320/39281/158052, pixels
+157k/639k/1846k. Triangle rows are 1.9 times the outline rows. Mean visible entities per picture 11.6, mean
 meshes 54.5.
 
 ### 2.3 Per scene: shares and render features
@@ -132,7 +139,7 @@ meshes 54.5.
 |---|---|---|---|---|---|---|---|---|
 | 1 | flutepart | 55 % | 1 % | 0.11/0.28/1.31 | 5 % | 0 % | 0 % | growing 83 %, mask 51 % |
 | 2 | bellydub | 52 % | 19 % | 0.09/0.18/1.17 | 4 % | 3 % | 5 % | growing 100 %, gradient 46 %, multiply 46 %, tilt 41 %, near clip 34 % |
-| 3 | mysticdub | 72 % | 40 % | 1.58/5.22/8.01 | 47 % | 31 % | 31 % | tilt 100 %, near clip 81 %, gradient 24 %, multiply 24 % |
+| 3 | mysticdub | 75 % | 38 % | 1.80/5.22/8.01 | 44 % | 27 % | 28 % | tilt 100 %, near clip 100 %, gradient 24 %, multiply 24 % |
 | 4 | stallingangle | 31 % | 87 % | 0.42/0.66/1.02 | 97 % | 0 % | 0 % | add 98 %, inversion 97 %, tilt 78 %, near clip 64 %, growing 49 % |
 | 5 | sidrevival | 8 % | 58 % | 1.10/2.21/3.54 | 0 % | 9 % | 2 % | growing 98 %, gradient 54 %, mask 49 % |
 | 6 | betterland | 93 % | 42 % | 3.60/4.82/5.42 | 0 % | 0 % | 46 % | mask 14 % |
@@ -166,7 +173,9 @@ the average factor is 3.8 on pixels and 3.4 on edge rows; per scene 1.3 (mysticd
   colour matrices are the identity; only 3 % of the entities stand still from one key to the next. The engine
   evaluates a key in 6 ms on the PC, so baking 14,200 keys takes minutes.
 - Sound: the song decodes to 83,695,016 bytes (474.46 s, 16-bit stereo, 44.1 kHz). The video's sound is the song
-  delayed by 9.6 ms with no drift (cross-correlation at 30, 200 and 440 s, peaks 0.96-0.98).
+  delayed by 9.6 ms with no drift (cross-correlation at 30, 200 and 440 s, peaks 0.96-0.98). Its pictures lag
+  its sound by a further 20 ms at the start to 70-110 ms at the end, unevenly (phase 1). That belongs to the
+  recording; the port shows the picture of the sound that is heard.
 - Licence texts and credits: section 7.
 
 ---
@@ -200,7 +209,7 @@ phase 0 has measured them.
 |---|---|---|---|---|---|
 | 1 | flutepart | 32 / 28 | 30 / 26 | 44 / 36 | 21 / 18 |
 | 2 | bellydub | 29 / 25 | 27 / 24 | 46 / 36 | 19 / 16 |
-| 3 | mysticdub | 25 / **9** | 23 / **8** | 46 / 24 | 16 / **5** |
+| 3 | mysticdub | 21 / **9** | 18 / **8** | 39 / 24 | **13** / **5** |
 | 4 | stallingangle | 33 / 22 | 33 / 22 | 68 / 38 | 22 / **13** |
 | 5 | sidrevival | 26 / 23 | 24 / 21 | 44 / 38 | 17 / **14** |
 | 6 | betterland | 24 / 19 | 23 / 18 | 54 / 46 | **15** / **11** |
@@ -215,8 +224,8 @@ phase 0 has measured them.
 | 15 | showdown | 23 / 17 | 19 / **14** | 44 / 32 | **14** / **10** |
 | 16 | credits | 48 / 45 | 47 / 44 | 75 / 72 | 39 / 36 |
 
-Whole demo, RTG without blur: median 27.5, 1 % of the samples below 15. With every cost doubled: median 17.6,
-34 % below 15.
+Whole demo, RTG without blur: median 27.3, 1 % of the samples below 15. With every cost doubled: median 17.4,
+35 % below 15.
 
 ### 3.3 Scenes that miss 15, and the general rules for them
 - **mysticdub (3)** misses it in about 14 % of its samples even at the estimated costs. Cause: pixels. Shapes
@@ -248,7 +257,7 @@ Amiga:  load both -> music time t -> two keys -> interpolate -> transform outlin
 ```
 
 ### 4.1 Data: baked keys, not an evaluator
-**Chosen.** `tools/bake.py` runs the engine on the PC (the Python engine that already matches the video) and
+**Chosen.** `tools/bake.py` runs the engine on the PC (the Python engine that matches the video) and
 writes `masagin.dat`:
 - per mesh its **outline** as closed rings of 16-bit points, in several detail levels (each level drops points
   that deviate less than its tolerance; the Amiga takes the coarsest level whose tolerance is under 0.35 pixel at
@@ -416,15 +425,18 @@ well a frame matches the video.
 New: `tools/cmpvideo.py`, `tools/README.md`, `Makefile` targets `ref` and `cmpvideo`.
 Inputs stay outside the repository: `~/.cache/masagin/pc/masagin.pak`, `~/.cache/masagin/masagin.mp4`
 (1280x720, 60 fps; its sound is the song delayed by 9.6 ms).
-**Interface.** `tools/dump.py T OUT.ppm [W H]` renders time T (4x4 supersampled, no blur).
+**Interface.** `tools/dump.py T OUT.ppm [W H [BLUR]]` renders time T (4x4 supersampled, no blur unless asked).
 `tools/cmpvideo.py T...` prints per time the mean absolute difference, 0-255, between the reference and the video
-frame at T + 0.0096 s, both reduced to 160x90, and writes a side-by-side PNG to `build/cmp/`.
+frame at T + 0.0096 s, both reduced to 160x90, and writes a side-by-side PNG to `build/cmp/`. The video's pictures
+lag its sound unevenly, so it searches the reference time that fits within 33 ms and prints the lag.
 **Work.** (1) Run it at 3 times per scene (48 times). (2) Explain and fix the background at 370 s (near black
 against dark navy) and the over-bright additive shape at 100 s. (3) Add the original's blur to the reference as an
 option (N sub-pictures over 1/30 s) to see how much of the remaining difference is blur and bloom.
 **Test.** `make cmpvideo` prints the 48 differences.
 **Stop.** Every one of the 48 frames looked at; each difference above the median of the set explained in
 `tools/README.md` as blur, bloom, or a fixed bug. No unexplained geometry or colour difference left.
+**Result.** Done 2026-12-28, see `tools/README.md`. The background at 370 s was an engine bug (evaluating a parent
+that had ended also ran its "set background"); the red shape at 100 s flashes, and the video was 38 ms late.
 
 ### Phase 2: `masagin.dat`
 **Goal.** The baked data file and a second, independent reader that proves it complete.
@@ -443,7 +455,7 @@ tris:   u16 npoint, ntri; { s16 x, y; u16 u, v; }[npoint] (u, v x 32768); u16 in
 ramp:   s16 xy[3][2]; f32 hsla[3][4]
 key:    u8 bg[3], pad; u16 nrec, pad; records
 record: u16 entity; u16 bits (1 tilt, 2 colour matrix, 4 partly grown, 8 step); s16 pivot[2];
-        f32 m[6]; f32 w[3] if tilt; f32 col[16] if colour matrix; f32 grow[3] (g, gy, gw) if partly grown
+        f32 m[6]; f32 w[3] if tilt; f32 col[16] if colour matrix; f32 grow[4] (g, gy, gz, gw) if partly grown
         screen x = m0*(ix-px) + m1*(iy-py) + m2, y = m3.. m5, divided by w0*(ix-px) + w1*(iy-py) + w2 if tilt;
         in pixels of a 640x360 picture
 ```
@@ -612,7 +624,6 @@ Fonts are settled (`docs/notes/notes-fonts.md`): all scene text is already shape
 Further risks, no decision needed:
 - Every fps figure rests on estimated loop costs until phase 0; the doubled-cost column of 3.2 is the honest
   lower bound for now.
-- The video comparison is by eye so far, and two differences are unexplained (2, first paragraph).
 - Chip RAM write speed, AHI CPU load and card read speed on the current core are unmeasured.
 - Meshes whose triangles overlap would fill differently as outlines; phase 2 detects them per mesh.
 - Coverage per shape is not the original's accumulation of whole pictures: where two moving shapes overlap, the
@@ -622,8 +633,8 @@ Further risks, no decision needed:
 
 ## Appendix: the planning scripts
 
-`~/.cache/masagin/plan/` (throwaway, not in the repository until phase 1 copies them): `msgfmt.py`, `models.py`,
-`engine.py`, `dump.py`, `rast.c` (the reference), `cmp.py` (side by side with the video), `measure.py` (the
+`~/.cache/masagin/plan/` (throwaway; the corrected reference is in `tools/` since phase 1): `msgfmt.py`, `models.py`,
+`engine.py`, `dump.py`, `rast.c` (the old reference), `cmp.py` (side by side with the video), `measure.py` (the
 counts of section 2, into `data/m_a.csv` and `data/m_b.csv`), `report.py` (tables of 2.2 and 2.3), `budget.py`
 (section 3.2; run `K=2` for the doubled costs), `q1.py`, `q2.py` (growth parameters, key statistics).
 Run: `nice -n 19 python3 -I measure.py 0.25 236 0.5 data/m_a.csv`, then
