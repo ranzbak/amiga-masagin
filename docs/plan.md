@@ -201,6 +201,13 @@ Not in the model: the per-triangle set-up of partly grown shapes (their rows are
 pixel cost, the mask. Edges shorter than a pixel are counted at 20 % (the detail levels of 4.1 remove most).
 
 ### 3.2 Estimated pictures a second per scene
+**Measured in phase 0 (2026-12-28): the estimates below were too good.** With AMMX and unchanged blocks left out the median of
+the demo is 21 pictures a second and 30 % of the samples are below 15 (16.8 and 46 % if the board is 1.25 times slower than the
+simulation; 15.6 and 48 % if the card also takes 2.8 M clocks for a copy). Cause: many small pieces, which the estimates did not
+count. The figures that hold, and the decisions (bands of 8 rows, RGB565 in the band, whole numbers), are in `docs/bench.md`; the
+table below stays for comparison only. Drawn at 320x180 the model gives 44 and 5 % (33.8 and 11 % in the worst case above), so
+`draw_init()` keeps both sizes on RTG too; which one a picture gets is decided after phase 4.
+
 From `~/.cache/masagin/plan/budget.py` over the 946 samples. "x2" is the same model with every estimated cost
 doubled; it is the pessimistic case. **Confidence is low for every row**: the dominant costs are estimates until
 phase 0 has measured them.

@@ -18,11 +18,11 @@ INLINE void to_card(u32 *d, const u32 *s, u8 *was, int n)
    always counts as mixed. A table of a screen that shows who knows what: all MIXED. A block written costs 3 clocks more than above, one left out
    4; docs/bench.md says where that pays */
 #define MIXED 0x07c1
-INLINE void to_card_any(u32 *d, const u32 *s, u16 *was, int n)
+INLINE void to_card_any(u32 *d, const u32 *s, unsigned short *was, int n)
 {
 	do {
 		const u32 a = s[0];
-		const u16 c = a;
+		const unsigned short c = a;
 		if (a == s[1] && a == s[2] && a == s[3] && a >> 16 == c && c != MIXED) {
 			if (*was == c) { d += 4; s += 4; was++; continue; }
 			*was = c;
