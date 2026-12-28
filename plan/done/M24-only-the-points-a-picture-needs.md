@@ -18,3 +18,8 @@ The pictures stay within the limits of `make test`. At least 10 % fewer clocks o
   the levels in `tools/bake.py` are coarser. masagin.dat is 'MSG4'. By the costs, no blur, against 8c00b61: 5.47 to 4.86 M clocks a picture (11.3 % less), mysticdub 31.3, alienvisit 32.8; turbulences 0.04 % more.
   On top of M06 8.6 %, both together 16.3. 2,676 points a picture instead of 4,815. Simulated: 77.75 s 41 % less, 80.25 s 42, 370.75 s 5. Tables in `docs/bench.md`. Not run on the board.
 - `tools/hide.c` draws everything where a picture may have blur, and since M24 more pictures are that cheap: M06 gives 5.8 % on top of M24, 8.2 before. Without blur in the program it could hide more.
+- 2026-12-28, merged: `make test` and `make test-machine` pass on main.
+
+## Result
+Done with 1052d70 and b96bf37: by the costs 11.3 % fewer clocks over the demo, mysticdub 31.3 % (without blur, against 8c00b61); with M06 16.3 % together. Simulated 41 % fewer at 77.75 and 80.25 s.
+Turbulences costs 0.04 % more, so "no scene slower" is not met to the letter. Not measured on the board.
