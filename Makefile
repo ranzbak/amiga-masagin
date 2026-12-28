@@ -35,6 +35,28 @@ test-machine: tools/machine_test.c $(wildcard src/*.h) | build
 build:
 	mkdir -p $@
 
+# the demo's own code on the PC: src/host.c says how to call it
+RENDER  = src/play.c src/draw.c
+HOST    = gcc -g -DHOST -ffast-math -fsingle-precision-constant $(WARN) -Wno-parentheses -Wno-unused-function src/host.c $(RENDER) -lm
+FILM    = nice -n 19 ffmpeg -nostdin -loglevel error -y -f image2pipe -framerate 30 -c:v ppm -i - -i build/masagin.ogg -c:v libx264 -threads 2 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest
+build/host: src/host.c $(RENDER) $(wildcard src/*.h) | build
+	$(HOST) -O2 -o $@
+build/host_san: src/host.c $(RENDER) $(wildcard src/*.h) | build
+	$(HOST) -O1 -fsanitize=address,undefined -fno-sanitize-recover -o $@
+# the same for the Amiga, linked as Masagin is: no warning, no library, none of what the two guards above look for. Not in am_: AMMX comes out as other instructions
+build/render68k.elf: $(RENDER) src/lines.S src/ammx.S $(wildcard src/*.h) | build
+	$(CROSS)gcc $(M68K) -fsingle-precision-constant $(WARN) -Wno-parentheses -Werror -flto -flto-partition=one \
+	  -Wl,--emit-relocs,-Ttext=0,-e,play_init,-u,play_frame,-u,play_card $(RENDER) src/lines.S src/ammx.S -o $@
+	@! $(CROSS)objdump -d $@ | awk '/^[0-9a-f]+ </ { am = /<am_/ } !am' | grep -E '$(BAD)' || { echo "$@: not for a 68060"; false; }
+	@! $(CROSS)objdump -r $@ | grep R_68K_PC32 || { echo "$@: a jump that elf2hunk breaks"; false; }
+test: build/host build/host_san build/render68k.elf build/rast build/masagin.dat       # a minute
+	tools/test.sh
+# the whole demo as a film
+preview: build/host build/masagin.dat build/masagin.ogg
+	build/host build/masagin.dat 0 474.4 .0333333333 | $(FILM) build/masagin.mp4
+preview-aga: build/host build/masagin.dat build/masagin.ogg
+	build/host -a build/masagin.dat 0 474.4 .0333333333 | $(FILM) -vf scale=960:540:flags=neighbor build/masagin-aga.mp4
+
 # sound: the song from the PC release, decoded, and as ADPCM for the Amiga
 build/masagin.ogg: tools/msgfmt.py $(PAK) | build
 	python3 -I -c 'import sys; sys.path.insert(0, "tools"); import msgfmt; open(sys.argv[2], "wb").write(msgfmt.Pak(sys.argv[1]).get("masagin.ogg"))' $(PAK) $@
@@ -72,4 +94,4 @@ datcheck: build/rast build/masagin.dat
 	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(PY) tools/datcheck.py build/masagin.dat
 datstat: build/masagin.dat      # what the file asks of the player
 	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(PY) tools/datstat.py build/masagin.dat
-.PHONY: all dist test-machine test-sound paula ref cmpvideo datcheck datstat
+.PHONY: all dist test preview preview-aga test-machine test-sound paula ref cmpvideo datcheck datstat

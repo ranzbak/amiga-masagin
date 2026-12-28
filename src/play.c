@@ -1,0 +1,527 @@
+/* masagin.dat to shapes: see data.h, whose steps have numbers here, and docs/plan.md 4.1 and 4.3 */
+#include "data.h"
+#include "play.h"
+
+enum { GROWPOINTS = 5000,                       /* of one mesh */
+       POINT = 250, EDGEROW = 200, COPYPOINT = 220, COPYROW = 80,       /* clocks on the board, about, for what a picture has and what copies add */
+       BUDGET = 4700000 };                      /* so many leave 15 pictures a second: more than this, and there are fewer copies, or none */
+#define FINE   (.35f * PIX)                     /* how far off an outline may be */
+#define SOFT   .5f                              /* grow[2] less than this: the end of the shape is soft */
+#define STEP   (1.5f / 3840)                    /* s: two records closer than this are a jump */
+
+typedef struct { f32 m[9], col[7], grow[4], px, py; int bits; } State;  /* a shape at one moment */
+typedef struct {
+	f32 m[9], corner[12];                   /* from a mesh point to the picture, PIX a pixel, before the division; the corners of the mesh's box so */
+	f32 x0, y0, x1, y1, near;               /* where the box is on the picture; its least w */
+	int cut;                                /* 1 << plane for those that go through it */
+} View;
+typedef struct { f32 x, y, w, d[2]; } Corner;   /* before the division; d: growing, where both are above 0 */
+
+int play_blur = 4;
+static f32 abs_(f32 x) { return __builtin_fabsf(x); }
+static const u8 *file;
+#define AT(type, offset) ((const type *)(file + (offset)))
+static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int points, rows, copies; } drawn[MAXSHAPE];     /* the shapes at t; mesh 0: not to be blurred */
+static int ndrawn;
+
+int play_init(const void *dat, unsigned long size, void *(*big)(unsigned long), int w, int h)
+{
+	const DatHead *const head = dat;
+	void *mem;
+	if (size < sizeof *head || F32(head->magic) != DAT_MAGIC || F32(head->size) != size || !(mem = big(DRAW_MEM))) return 0;
+	file = dat;
+	draw_init(mem, w, h);
+	return 1;
+}
+
+/* ------------------------------------------------------ 1 and 2: what is there */
+static int key_at(f32 t)
+{
+	const DatTime *const key = AT(DatTime, F32(AT(DatHead, 0)->keys));
+	int a = 0, b = F32(AT(DatHead, 0)->nkey);
+	while (b - a > 1) { const int i = a + b >> 1; if (FF(key[i].t) <= t) a = i; else b = i; }
+	return a;
+}
+static const DatKey *key(int i) { return AT(DatKey, F32(AT(DatTime, F32(AT(DatHead, 0)->keys))[i].key)); }
+
+static void unpack(State *s, const DatRec *r)
+{
+	const f32 *p = r->m;
+	int i;
+	s->bits = r->bits; s->px = FF(r->px); s->py = FF(r->py);
+	for (i = 0; i < 6; i++) s->m[i] = FF(*p++);
+	s->m[6] = s->m[7] = 0; s->m[8] = 1;
+	if (r->bits & D_TILT) for (i = 6; i < 9; i++) s->m[i] = FF(*p++);
+	for (i = 0; i < 7; i++) s->col[i] = r->bits & D_COL ? FF(*p++) : i < 4;
+	if (r->bits & D_GROW) for (i = 0; i < 4; i++) s->grow[i] = FF(*p++);
+}
+/* the shape t seconds into the music, from a, a record of it before that */
+static void state_at(State *s, const DatRec *a, f32 t)
+{
+	const DatRec *b;
+	State n;
+	f32 f, x, y;
+	int i;
+	for (;; a = b) {
+		b = a->next ? AT(DatRec, F32(a->next)) : 0;
+		if (!b || FF(b->t) > t) break;
+	}
+	unpack(s, a);
+	if (!b || FF(b->t) - FF(a->t) < STEP || t <= FF(a->t)) return;
+	f = (t - FF(a->t)) / (FF(b->t) - FF(a->t));
+	unpack(&n, b);
+	x = s->px - n.px; y = s->py - n.py;
+	for (i = 0; i < 9; i += 3) n.m[i + 2] += n.m[i] * x + n.m[i + 1] * y;
+	for (i = 0; i < 9; i++) s->m[i] += (n.m[i] - s->m[i]) * f;
+	x = a->flip ? 256 * f >= a->flip : f;
+	for (i = 0; i < 7; i++) s->col[i] += (n.col[i] - s->col[i]) * x;
+	for (i = 0; i < 4; i++) s->grow[i] += (n.grow[i] - s->grow[i]) * f;
+	s->bits = (s->bits | n.bits) & (D_TILT | D_COL) | s->bits & n.bits & D_GROW;
+}
+
+/* --------------------------------------------------------- 3: where its points go */
+/* what cuts them: the near plane, a place far outside of the picture on each side, the two ends of growing */
+enum { P_NEAR, P_LEFT, P_RIGHT, P_TOP, P_LOW, P_ENDS, PLANES = P_ENDS + 2 };
+static f32 inside(int plane, const Corner *c)
+{
+	switch (plane) {
+	case P_NEAR: return c->w - DAT_NEAR;
+	case P_LEFT: return c->x + GUARD * c->w;
+	case P_RIGHT: return GUARD * c->w - c->x;
+	case P_TOP: return c->y + GUARD * c->w;
+	case P_LOW: return GUARD * c->w - c->y;
+	default: return c->d[plane - P_ENDS];
+	}
+}
+/* A ring goes point by point through the planes that cut it; what is left comes out as points of the shape */
+static struct { Corner first, last; f32 d0, d; int any; } cut[PLANES];
+static int cut_n;
+static void feed(int planes, int i, const Corner *c);
+static void between(int planes, int i, const Corner *a, f32 da, const Corner *b, f32 db)        /* always from the point inside: two triangles with this edge get the same */
+{
+	Corner c;
+	f32 f;
+	if (da <= 0) { const Corner *const other = a; a = b; b = other; f = da; da = db; db = f; }
+	f = da / (da - db);
+	c.x = a->x + (b->x - a->x) * f; c.y = a->y + (b->y - a->y) * f; c.w = i ? a->w + (b->w - a->w) * f : DAT_NEAR;
+	c.d[0] = a->d[0] + (b->d[0] - a->d[0]) * f; c.d[1] = a->d[1] + (b->d[1] - a->d[1]) * f;
+	feed(planes, i + 1, &c);
+}
+static void feed(int planes, int i, const Corner *c)            /* through planes i and up */
+{
+	while (i < PLANES && !(planes >> i & 1)) i++;
+	if (i < PLANES) {
+		const f32 d = inside(i, c);
+		if (!cut[i].any) { cut[i].any = 1; cut[i].first = *c; cut[i].d0 = d; }
+		else if ((d > 0) != (cut[i].d > 0)) between(planes, i, &cut[i].last, cut[i].d, c, d);
+		cut[i].last = *c; cut[i].d = d;
+		if (d > 0) feed(planes, i + 1, c);
+	} else {
+		const f32 w = 1 / c->w;
+		Pt *const to = draw_room(++cut_n);
+		if (to) { to[cut_n - 1].x = (int)(c->x * w); to[cut_n - 1].y = (int)(c->y * w); } else cut_n--;
+	}
+}
+static void feed_end(int planes)
+{
+	int i;
+	for (i = 0; i < PLANES; i++) if (cut[i].any) {
+		if ((cut[i].d > 0) != (cut[i].d0 > 0)) between(planes, i, &cut[i].last, cut[i].d, &cut[i].first, cut[i].d0);
+		cut[i].any = 0;
+	}
+	if (cut_n > 2) draw_ring(cut_n);
+	cut_n = 0;
+}
+
+static void reach(View *v, f32 x, f32 y, f32 w)
+{
+	const f32 a = 1 / w;
+	x *= a; y *= a;
+	if (x < v->x0) v->x0 = x;
+	if (x > v->x1) v->x1 = x;
+	if (y < v->y0) v->y0 = y;
+	if (y > v->y1) v->y1 = y;
+	if (w < v->near) v->near = w;
+}
+/* 0: not on the picture. down: to be added to y */
+static int view(View *v, const State *s, const DatMesh *me, int down)
+{
+	const f32 g = FF(me->scale), k = draw_w * (PIX / 640.f), x = FF(me->ox) - s->px, y = FF(me->oy) - s->py;
+	f32 *const m = v->m, *const c = v->corner;
+	int i;
+	for (i = 0; i < 9; i++) m[i] = s->m[i] * (i < 6 ? k : 1);
+	for (i = 0; i < 9; i += 3) { m[i + 2] += m[i] * x + m[i + 1] * y; m[i] *= g; m[i + 1] *= g; }
+	for (i = 0; i < 3; i++) { m[i] += .5f * m[6 + i]; m[3 + i] += (down + .5f) * m[6 + i]; }        /* .5: they are cut off, not rounded */
+	for (i = 0; i < 12; i += 3) {                                                   /* the corners of the box, one after the other */
+		const f32 bx = F16(me->box[i == 3 || i == 6 ? 2 : 0]), by = F16(me->box[i > 3 ? 3 : 1]);
+		c[i] = m[0] * bx + m[1] * by + m[2]; c[i + 1] = m[3] * bx + m[4] * by + m[5]; c[i + 2] = m[6] * bx + m[7] * by + m[8];
+	}
+	v->x0 = v->y0 = v->near = 1e30f; v->x1 = v->y1 = -1e30f; v->cut = 0;
+	for (i = 0; i < 12; i += 3) {
+		const f32 *const p = c + i, *const q = c + (i == 9 ? 0 : i + 3);
+		if (p[2] > DAT_NEAR) reach(v, p[0], p[1], p[2]); else v->cut = 1 << P_NEAR;
+		if ((p[2] > DAT_NEAR) != (q[2] > DAT_NEAR)) {
+			const f32 f = (DAT_NEAR - p[2]) / (q[2] - p[2]);
+			reach(v, p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, DAT_NEAR);
+		}
+	}
+	if (v->x1 < 0 || v->y1 < 0 || v->x0 >= draw_w * PIX || v->y0 >= draw_h * PIX) return 0;
+	v->cut |= (v->x0 < -GUARD) << P_LEFT | (v->x1 > GUARD) << P_RIGHT | (v->y0 < -GUARD) << P_TOP | (v->y1 > GUARD) << P_LOW;
+	return 1;
+}
+
+INLINE void corner(Corner *c, const f32 *m, f32 x, f32 y) { c->x = m[0] * x + m[1] * y + m[2]; c->y = m[3] * x + m[4] * y + m[5]; c->w = m[6] * x + m[7] * y + m[8]; }
+/* the loops of tools/bench/loops.c */
+static __attribute__((noinline)) void move_tilted(Pt *out, const s16 *p, int n, const f32 *m)
+{
+	COUNT(T_TILTED, n);
+	do {
+		const f32 x = F16(p[0]), y = F16(p[1]), w = 1 / (m[6] * x + m[7] * y + m[8]);
+		p += 2; out->x = (int)((m[0] * x + m[1] * y + m[2]) * w); out->y = (int)((m[3] * x + m[4] * y + m[5]) * w); out++;
+	} while (--n);
+}
+static __attribute__((noinline)) void move_whole(Pt *out, const s16 *p, int n, const int *m, int shift)
+{
+	const int a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5];
+	do { const int x = F16(p[0]), y = F16(p[1]); p += 2; out->x = a * x + b * y + c >> shift; out->y = d * x + e * y + f >> shift; out++; } while (--n);
+}
+/* In whole numbers if the mesh is flat and near enough: then no sum is above 1 << 30. Pieces of a split shape have the same grid of points
+   and must not differ in how they are rounded, so for them it goes by all of the grid */
+static void move(Pt *out, const s16 *p, int n, const DatMesh *me, const f32 *m)
+{
+	if (!m[6] && !m[7]) {
+		const f32 x0 = F16(me->box[0]), y0 = F16(me->box[1]), x1 = F16(me->box[2]), y1 = F16(me->box[3]);
+		const f32 x = me->hard ? 32767 : abs_(x0) > abs_(x1) ? abs_(x0) : abs_(x1), y = me->hard ? 32767 : abs_(y0) > abs_(y1) ? abs_(y0) : abs_(y1);
+		const f32 a = abs_(m[0]) * x + abs_(m[1]) * y + abs_(m[2]), b = abs_(m[3]) * x + abs_(m[4]) * y + abs_(m[5]), most = a > b ? a : b;
+		int shift = 16, whole[6], i;
+		while (shift > 10 && most * (1 << shift) > 1 << 30) shift--;
+		if (shift > 10) {
+			for (i = 0; i < 6; i++) { const f32 v = m[i] * (1 << shift); whole[i] = (int)(v < 0 ? v - .5f : v + .5f); }
+			move_whole(out, p, n, whole, shift);
+			return;
+		}
+	}
+	move_tilted(out, p, n, m);
+}
+static void outline(const DatMesh *me, const DatLod *l, const View *v)
+{
+	const u16 *const ring = AT(u16, F32(l->ring));
+	const int n = F16(l->nring), points = F16(l->npoint);
+	const s16 *p = (const s16 *)(ring + (n + 1 & ~1));
+	const f32 *const m = v->m;
+	Corner c = { 0 };
+	int i, k;
+	if (!v->cut) {
+		Pt *const to = draw_room(points);
+		if (!to) return;
+		move(to, p, points, me, m);
+		for (i = 0; i < n; i++) draw_ring(F16(ring[i]));
+		return;
+	}
+	COUNT(T_TILTED, points);
+	for (i = 0; i < n; i++) {
+		for (k = F16(ring[i]); k; k--, p += 2) { corner(&c, m, F16(p[0]), F16(p[1])); feed(v->cut, 0, &c); }
+		feed_end(v->cut);
+	}
+}
+static f32 limit(f32 v, f32 a, f32 b) { return v < a ? a : v > b ? b : v; }
+/* what 1 of a pixel, at 2560 pixels a row as in the video, is in the texture of 256 that cuts the original's growing shapes, 1 to 16; so many 256ths
+   of a distance wide is a soft end: texels() in tools/rast.c */
+static f32 softness(const Corner *q)
+{
+	const f32 u = 1 / q[0].w, v = 1 / q[1].w, w = 1 / q[2].w, x = q[0].x * u, y = q[0].y * u;
+	const f32 ax = q[1].x * v - x, ay = q[1].y * v - y, bx = q[2].x * w - x, by = q[2].y * w - y, det = ax * by - bx * ay;
+	f32 gx = 0, gy = 0, wide;
+	int k;
+	for (k = 0; k < 2; k++) {
+		const f32 a = q[1].d[k] - q[0].d[k], b = q[2].d[k] - q[0].d[k], x_ = a * by - b * ay, y_ = b * ax - a * bx;
+		gx += x_ * x_; gy += y_ * y_;
+	}
+	wide = __builtin_sqrtf(gx > gy ? gx : gy) * (PIX * 256 * draw_w / 2560.f);
+	return abs_(det) * 16 < wide ? 16 : abs_(det) > wide ? 1 : wide / abs_(det);
+}
+/* The triangles of a growing shape are a strip mostly: one that has an edge in common with the ring so far becomes a part of it. The edge of both is gone
+   then, which would cancel, but at the price of two edges and their crossings. The place where the ring grows lies between its two halves,
+   strip[0] to [low] and [high] to the end */
+static Pt strip[GROWPOINTS];
+static int low, high = GROWPOINTS;
+static void strip_end(void)
+{
+	const int n = low + GROWPOINTS - high;
+	Pt *const to = draw_room(n);
+	int i;
+	if (n && to) {
+		for (i = 0; i < low; i++) to[i] = strip[i];
+		for (; i < n; i++) to[i] = strip[high + i - low];
+		draw_ring(n);
+	}
+	low = 0; high = GROWPOINTS;
+}
+static void strip_add(const Pt *t)
+{
+	static const s16 where[5] = { 0, -1, 1, -2, 2 };
+	const int n = low + GROWPOINTS - high;
+	int i, k;
+	#define ON_RING(e) (strip + ((e) < low ? (e) : (e) - low + high))
+	for (i = 0; i < 5 && n; i++) {
+		int e = low - 1 + where[i];
+		const Pt *p, *q;
+		if (e < 0) e += n; else if (e >= n) e -= n;
+		p = ON_RING(e); q = e + 1 == n ? ON_RING(0) : ON_RING(e + 1);
+		for (k = 0; k < 3; k++) {
+			const Pt *const a = t + k, *const b = t + (k == 2 ? 0 : k + 1);
+			if (a->x != q->x || a->y != q->y || b->x != p->x || b->y != p->y) continue;
+			while (low > e + 1) strip[--high] = strip[--low];
+			while (low < e + 1) strip[low++] = strip[high++];
+			strip[low++] = t[k ? k - 1 : 2];
+			if (low == high) strip_end();
+			return;
+		}
+	}
+	strip_end();
+	for (; low < 3; low++) strip[low] = t[low];
+}
+/* a shape partly grown: its triangles, all turned the same way, as rings of one shape: the edges inside cancel. Its end is soft where part, -.5 to
+   .5, differs between its copies */
+static void triangles(const DatMesh *me, const View *v, const f32 *grow, f32 part)
+{
+	static Corner c[GROWPOINTS];
+	static Pt at_[GROWPOINTS];                      /* the same divided */
+	const f32 whole = part ? 1 / 32.f : 0;
+	const DatTris *const t = AT(DatTris, F32(me->tris));
+	const f32 *const m = v->m, g = grow[0], gy = grow[1], gz = grow[2], gw = grow[3];
+	int n = F16(t->npoint), i, k;
+	const u16 *p = (const u16 *)(t->p + n);
+	if (n > GROWPOINTS) { draw_lost++; return; }
+	COUNT(T_TILTED, n);
+	for (i = 0; i < n; i++) {
+		const f32 x = F16(t->p[i].x), y = F16(t->p[i].y), u = F16(t->p[i].u) * (1 / 65535.f), at = F16(t->p[i].v) * (1 / 65535.f);
+		corner(c + i, m, x, y);
+		c[i].d[0] = g <= 0 ? -.1f - u : g >= 1 ? 1.1f - u : (g - u) * gz * 64;
+		c[i].d[1] = at - gy + gy * limit((g - u) * gw, -.1f, 1.1f);
+		if (!v->cut) { const f32 w = 1 / c[i].w; at_[i].x = (int)(c[i].x * w); at_[i].y = (int)(c[i].y * w); }
+	}
+	for (n = F16(t->ntri); n; n--, p += 3) {
+		int j[3], in = 0, out = 0;
+		f32 area = 0;
+		for (i = 0; i < 3; i++) {
+			const Corner *const q = c + (j[i] = F16(p[i]));
+			in += q->d[0] >= whole && q->d[1] >= 0; out |= (q->d[0] > -whole) | (q->d[1] > 0) << 1;
+		}
+		if (out != 3) continue;
+		for (i = 0, k = 2; i < 3; k = i++) area += (f32)F16(t->p[j[k]].x) * F16(t->p[j[i]].y) - (f32)F16(t->p[j[k]].y) * F16(t->p[j[i]].x);
+		if (area == 0) continue;
+		if (area < 0) { i = j[0]; j[0] = j[2]; j[2] = i; }
+		if (in == 3 && !v->cut) {
+			Pt a[3];
+			for (i = 0; i < 3; i++) a[i] = at_[j[i]];
+			strip_add(a);
+		} else {
+			Corner q[3];
+			for (i = 0; i < 3; i++) q[i] = c[j[i]];
+			if (part) { const f32 more = part * softness(q) * (1 / 256.f); q[0].d[0] += more; q[1].d[0] += more; q[2].d[0] += more; }
+			for (i = 0; i < 3; i++) feed(v->cut | 3 << P_ENDS, 0, q + i);
+			feed_end(v->cut | 3 << P_ENDS);
+		}
+	}
+	strip_end();
+}
+
+/* -------------------------------------------------------- 4 and 5: detail, colour */
+static const DatLod *level(const DatMesh *me, const View *v)
+{
+	const f32 *const m = v->m, x = draw_w * (PIX / 2), y = draw_h * (PIX / 2);
+	const f32 a = m[0] - x * m[6], b = m[3] - y * m[6], c = m[1] - x * m[7], d = m[4] - y * m[7], p = a * a + b * b, q = c * c + d * d;
+	const f32 most = FINE * FINE * v->near * v->near / (p > q ? p : q);
+	int i = F16(me->nlod) - 1;
+	while (i && FF(me->lod[i].tol) * FF(me->lod[i].tol) >= most) i--;
+	return me->lod + i;
+}
+static f32 hue(f32 low, f32 high, f32 h)
+{
+	h -= (int)h; if (h < 0) h++;
+	return h < 1 / 6.f ? low + (high - low) * h * 6 : h < .5f ? high : h < 2 / 3.f ? low + (high - low) * (2 / 3.f - h) * 6 : low;
+}
+static void colour(f32 *c, const DatMesh *me, const State *s)
+{
+	f32 v[4], high, low;
+	int i;
+	for (i = 0; i < 4; i++) v[i] = FF(me->hsla[i]) * s->col[i];
+	for (i = 0; i < 3; i++) v[i] += FF(me->hsla[3]) * s->col[4 + i];
+	for (i = 1; i < 4; i++) v[i] = limit(v[i], 0, 1);
+	high = v[2] <= .5f ? v[2] * (1 + v[1]) : v[2] + v[1] - v[2] * v[1]; low = 2 * v[2] - high;
+	c[0] = hue(low, high, v[0] + 1 / 3.f); c[1] = hue(low, high, v[0]); c[2] = hue(low, high, v[0] - 1 / 3.f); c[3] = v[3];
+}
+static u32 to_565(const f32 *c) { return (int)(c[0] * 31 + .5f) << 11 | (int)(c[1] * 63 + .5f) << 5 | (int)(c[2] * 31 + .5f); }
+
+/* a ramp, limited to 0..1, at a mesh point */
+static void ramp_at(f32 *c, const DatRamp *r, f32 x, f32 y) { int i; for (i = 0; i < 4; i++) c[i] = FF(r->c[i]) + FF(r->dx[i]) * x + FF(r->dy[i]) * y; }
+/* the same along the picture: at its corner, and what a pixel right and a pixel down add. Tilted that is no plane: the one through three corners of what shows */
+static void ramp_on(f32 *out, const DatRamp *r, const View *v, int fades)      /* fades: r, g and b times a */
+{
+	const f32 *const m = v->m, x0 = limit(v->x0, 0, draw_w * PIX), y0 = limit(v->y0, 0, draw_h * PIX);
+	const f32 x1 = limit(v->x1, x0 + PIX, draw_w * PIX + PIX), y1 = limit(v->y1, y0 + PIX, draw_h * PIX + PIX);
+	f32 c[3][4];
+	int i, k;
+	for (i = 0; i < 3; i++) {                                                       /* back from the picture to the mesh */
+		const f32 x = i == 1 ? x1 : x0, y = i == 2 ? y1 : y0, a = m[0] - x * m[6], b = m[1] - x * m[7], e = x * m[8] - m[2], c_ = m[3] - y * m[6], d = m[4] - y * m[7], f = y * m[8] - m[5];
+		const f32 by = 1 / (a * d - b * c_);
+		ramp_at(c[i], r, (e * d - b * f) * by, (a * f - e * c_) * by);
+		if (fades) for (k = 0; k < 3; k++) c[i][k] *= c[i][3];
+	}
+	for (i = 0; i < 4; i++) {
+		const f32 right = (c[1][i] - c[0][i]) * PIX / (x1 - x0), down = (c[2][i] - c[0][i]) * PIX / (y1 - y0);
+		out[4 + i] = right; out[8 + i] = down; out[i] = c[0][i] - (x0 * right + y0 * down) * (1.f / PIX);
+	}
+}
+
+static void points(const DatMesh *me, const DatLod *l, const State *s, const View *v, f32 part)
+{
+	if (!(s->bits & D_GROW)) outline(me, l, v); else if (s->grow[0] > 0) triangles(me, v, s->grow, part);
+}
+static void shape(int mode, int flags, const f32 *c, const f32 *plane, const DatRec *rec, const DatMesh *me, const DatLod *l, const State *s, const View *v)
+{
+	const int before = draw_npoint, rows = draw_rows;
+	int k;
+	const int alpha = (int)(c[3] * 256 + .5f), i = draw_shape(mode == ALPHA && alpha > 254 ? OPAQUE : mode, flags, to_565(c), alpha);
+	if (i < 0) return;
+	drawn[i].rec = rec; drawn[i].mesh = plane ? 0 : me; drawn[i].lod = l;
+	ndrawn = i + 1;
+	if (s->bits & D_GROW && s->grow[2] < SOFT) {
+		View w;
+		draw_again(i, 4);
+		for (k = 0; k < 4; k++) if (view(&w, s, me, draw_down(4, k))) points(me, l, s, &w, k * .25f - .375f);
+	} else points(me, l, s, v, 0);
+	drawn[i].points = draw_npoint - before; drawn[i].rows = draw_rows - rows;
+	if (plane) draw_ramp(plane);
+}
+/* split: other shapes of the entity are in pieces. The facets of the gems lie side by side like pieces, and some of them are a shape of their own */
+static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, const State *s)
+{
+	const int blend = flags & (V_ADD | V_SUB | V_MUL);
+	int mode = blend == (V_ADD | V_SUB) ? INVERT : blend == V_ADD ? ADD : blend == V_SUB ? SUB : blend ? MULTIPLY : ALPHA, i, k;
+	int how = ((me->hard || (split && me->ramp)) && mode != ADD ? D_HARD : 0) | (flags & V_ZWRITE ? D_WRITE : 0) | (flags & V_ZREAD ? D_READ : 0) | (flags & V_COLOR ? 0 : D_NOCOLOUR);
+	const DatLod *l;                                /* what is added needs no hard edges: two halves make a whole */
+	View v;
+	f32 c[4], r[12], plane[9];
+	if (!view(&v, s, me, 0)) return;
+	colour(c, me, s);
+	if (flags & V_ALPHA && c[3] <= 0) return;
+	if (!(flags & V_ALPHA) || mode >= INVERT) c[3] = 1;
+	l = level(me, &v);
+	if (me->ramp) {
+		const DatRamp *const ramp = AT(DatRamp, F32(me->ramp));
+		const f32 w = F16(me->box[2]) - F16(me->box[0]), h = F16(me->box[3]) - F16(me->box[1]);
+		ramp_at(r, ramp, F16(me->box[0]) + w * .5f, F16(me->box[1]) + h * .5f);
+		for (i = 0; i < 4; i++) r[i] = limit(r[i], 0, 1);
+		if (v.x1 - v.x0 < PIX && v.y1 - v.y0 < PIX) for (i = 0; i < 4; i++) c[i] *= r[i];         /* a dot */
+		else {
+			const int fades = mode == ALPHA && flags & V_ALPHA && abs_(FF(ramp->dx[3])) * w + abs_(FF(ramp->dy[3])) * h > .05f;
+			if (!fades) c[3] *= r[3];
+			ramp_on(r, ramp, &v, fades);
+			if (fades) {            /* the alpha changes, too: what is there times 1 - a, and then the colour times a */
+				static const f32 one[4] = { 0, 0, 0, 1 };
+				for (i = 0; i < 9; i++) plane[i] = (i < 3) - r[3 + i / 3 * 4] * c[3];
+				shape(MULTIPLY, how, one, plane, rec, me, l, s, &v);
+				mode = ADD;
+			}
+			for (i = 0; i < 3; i++) for (k = 0; k < 3; k++) plane[3 * i + k] = r[4 * i + k] * c[k] * (fades ? c[3] : 1);
+			shape(mode, how, c, plane, rec, me, l, s, &v);
+			return;
+		}
+	}
+	shape(mode, how, c, 0, rec, me, l, s, &v);
+}
+static void picture(const DatKey *k, u32 back, f32 t)
+{
+	const int n = F16(k->nrec);
+	int i, j, split;
+	draw_begin(back); ndrawn = 0;
+	for (i = 0; i < n; i++) {
+		const DatRec *const rec = AT(DatRec, F32(k->rec[i]));
+		const DatEnt *const e = AT(DatEnt, F32(AT(DatHead, 0)->ents)) + F16(rec->ent);
+		const u32 *const mesh_ = AT(u32, F32(e->mesh));
+		const int flags = F16(e->flags), meshes = F16(e->nmesh);
+		State s;
+		if (flags & V_ZCLEAR && (j = draw_shape(OPAQUE, D_CLEAR, 0, 0)) >= 0) { drawn[j].mesh = 0; ndrawn = j + 1; }
+		state_at(&s, rec, t);
+		for (split = j = 0; j < meshes; j++) split |= AT(DatMesh, F32(mesh_[j]))->hard;
+		for (j = 0; j < meshes; j++) mesh(rec, flags, split, AT(DatMesh, F32(mesh_[j])), &s);
+	}
+}
+
+/* Motion blur: what moves by more than 2 pixels while the original's shutter is open is drawn as 2 or 4 copies, each where the shape is at
+   its moment; they share the sample lines of a row. A jump shows as copies on both sides of it. Not for shapes with a ramp: soft copies of its
+   pieces would show their seams */
+static State then[6];                                   /* a record at the moments of 4 copies, of 2 */
+static void moments(const DatKey *before, const DatRec *rec, f32 t)
+{
+	static const f32 at[6] = { -.375f, -.125f, .125f, .375f, -.25f, .25f };
+	const DatRec *a = rec;
+	int i;
+	for (i = F16(before->nrec); i--; ) if (AT(DatRec, F32(before->rec[i]))->ent == rec->ent) a = AT(DatRec, F32(before->rec[i]));
+	for (i = 0; i < 6; i++) state_at(then + i, t + at[i] * DAT_EXPO < FF(rec->t) ? a : rec, t + at[i] * DAT_EXPO);
+}
+static int copies(const DatMesh *me)
+{
+	View v, w;
+	f32 far_ = 0;
+	int k;
+	view(&v, then, me, 0); view(&w, then + 3, me, 0);
+	for (k = 0; k < 12; k += 3) {
+		const f32 a = 1 / (v.corner[k + 2] > DAT_NEAR ? v.corner[k + 2] : DAT_NEAR), b = 1 / (w.corner[k + 2] > DAT_NEAR ? w.corner[k + 2] : DAT_NEAR);
+		const f32 x = abs_(v.corner[k] * a - w.corner[k] * b), y = abs_(v.corner[k + 1] * a - w.corner[k + 1] * b);
+		if (x > far_) far_ = x;
+		if (y > far_) far_ = y;
+	}
+	if (then[0].bits & then[3].bits & D_GROW) far_ += abs_(then[3].grow[0] - then[0].grow[0]) * (v.x1 - v.x0 + v.y1 - v.y0);
+	k = far_ > .75f * 4 * PIX ? 4 : far_ > .75f * 2 * PIX ? 2 : 1;          /* from the first of 4 to the last is 3/4 of the exposure */
+	return k == 2 && then[3].bits & D_GROW && then[3].grow[2] < SOFT ? 4 : k;
+}
+static void blur(const DatKey *before, f32 t)
+{
+	const DatRec *rec = 0;
+	const int n = ndrawn;
+	int cost2 = draw_npoint * POINT + draw_rows * EDGEROW, cost4 = cost2, most = play_blur, i, k;
+	for (i = 0; i < n; i++) if (drawn[i].mesh) {
+		if (drawn[i].rec != rec) moments(before, rec = drawn[i].rec, t);
+		if ((k = drawn[i].copies = copies(drawn[i].mesh)) == 1) continue;
+		cost2 += drawn[i].points * 2 * COPYPOINT + drawn[i].rows * COPYROW; cost4 += drawn[i].points * k * COPYPOINT + drawn[i].rows * COPYROW;
+	}
+	if (cost4 > BUDGET && most > 2) most = 2;
+	if (cost2 > BUDGET) return;
+	for (i = 0, rec = 0; i < n; i++) if (drawn[i].mesh && (k = drawn[i].copies < most ? drawn[i].copies : most) > 1) {
+		const int all = k;
+		View v;
+		if (drawn[i].rec != rec) moments(before, rec = drawn[i].rec, t);
+		draw_again(i, all);
+		for (k = 0; k < all; k++) {
+			const State *const s = then + (all == 2 ? 4 : 0) + k;
+			if (view(&v, s, drawn[i].mesh, draw_down(all, k))) points(drawn[i].mesh, drawn[i].lod, s, &v, s->grow[2] < SOFT ? (k + .5f) / all - .5f : 0);
+		}
+	}
+}
+
+static u32 ground(const u8 *a, const u8 *b, f32 f)
+{
+	f32 c[3];
+	int i;
+	for (i = 0; i < 3; i++) c[i] = (a[i] + (b[i] - a[i]) * f) * (1 / 255.f);
+	return to_565(c);
+}
+void play_frame(f32 t, Row row)
+{
+	const DatTime *const times = AT(DatTime, F32(AT(DatHead, 0)->keys));
+	const int i = key_at(t), j = i + 1 < (int)F32(AT(DatHead, 0)->nkey) ? i + 1 : i;
+	const f32 a = FF(times[i].t);
+	picture(key(i), ground(key(i)->bg, key(j)->bg, j > i ? limit((t - a) / (FF(times[j].t) - a), 0, 1) : 0), t);
+	if (play_blur > 1) blur(key(key_at(t - .375f * DAT_EXPO)), t);
+	draw_end(row);
+}
+void play_card(int end, Row row)
+{
+	const DatHead *const head = AT(DatHead, 0);
+	const DatKey *const k = AT(DatKey, end ? F32(head->end) : F32(head->start));
+	picture(k, ground(k->bg, k->bg, 0), 0);
+	draw_end(row);
+}
