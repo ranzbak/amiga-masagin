@@ -246,7 +246,7 @@
 	move.w	%d7,%d5
 	movem.l	(%a2),%d0-%d1
 	sub.w	%d3,%d5
-	ble	1f
+	ble	.Lfree\@
 	move.w	%d3,%d7                         /* it goes on: to the next band's list */
 	moveq	#0,%d2
 	move.w	(%a4),%d2
@@ -259,7 +259,8 @@
 	move.w	6(%sp),8(%a2)
 	move.l	%d2,12(%a2)
 	move.w	%d4,(%a4)
-1:	cmp.w	#6,%d6
+.Lgo\@:
+	cmp.w	#6,%d6
 	bcc	.Lside\@
 	.if	\ls
 	and.w	#(1<<\ls)-1,%d3
@@ -319,6 +320,12 @@
 	lea	12(%sp),%sp
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
+.Lfree\@:                               /* edge[0].next: the free ones */
+	move.l	%a2,%d4
+	move.l	12(%a5),12(%a2)
+	sub.l	%a5,%d4
+	move.l	%d4,12(%a5)
+	bra	.Lgo\@
 	/* it may go over a side: d2 the x behind it, d5 the last one, d4 its row */
 .Lside\@:
 	move.w	6(%sp),%d4
@@ -458,3 +465,303 @@
 	edges	edges_half,1,1
 	edges	edges_quarter,0,2
 	edges	edges_hard,0,0,1
+
+	/* ring_in() of src/draw.c. void ring_N(const Pt *p, int n, Edge *edge, u16 *head, int lines, int far, int band, int hard): the edges of a
+	   ring, hung in the lists of the bands where they begin; N sample lines a row, 1 << band a band, lines in the picture.
+	   a0 the points; a1 x, a2 y, a3 line of the new one; d0 to d2 the same of the edge's upper end; d6 its lines, d3 which way it goes, d7 its x
+	   on line d2, d4 what that moves by; a4 head, a5 edge */
+	.macro	rings	name,ls,hard=0
+	.globl	\name
+	.balignw 16,0x4e71
+\name:
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	moveq	#1,%d1
+	move.l	72(%sp),%d0
+	lsl.l	%d0,%d1
+	subq.l	#1,%d1
+	move.l	%d1,-(%sp)                      /* 0: lines of a band - 1; 56: the points' end, 68: lines, 72: far, 76: band, 80: hard */
+	move.l	52(%sp),%a0
+	move.l	56(%sp),%d0
+	move.l	60(%sp),%a5
+	move.l	64(%sp),%a4
+	lea	(%a0,%d0.l*8),%a6
+	move.l	%a6,56(%sp)
+	moveq	#(16>>\ls)-1,%d2
+	move.l	-8(%a6),%a1
+	move.l	-4(%a6),%a2
+	add.l	%a2,%d2
+	asr.l	#5-\ls,%d2
+	move.l	%d2,%a3
+.Lpoint\@:
+	move.l	(%a0)+,%d0
+	move.l	(%a0)+,%d1
+	moveq	#(16>>\ls)-1,%d2
+	add.l	%d1,%d2
+	asr.l	#5-\ls,%d2
+	cmp.l	%a3,%d2
+	beq	.Lflat\@
+	exg	%d0,%a1
+	exg	%d1,%a2
+	exg	%d2,%a3
+	tst.l	%d0
+	ble	.Lleft\@
+1:	move.l	%d0,%d4
+	move.l	%d1,%d5
+	sub.l	%a1,%d4
+	move.l	%a3,%d6
+	sub.l	%a2,%d5                         /* its height */
+	moveq	#0,%d3
+	lsl.l	#8,%d4
+	sub.l	%d2,%d6
+	bpl	2f
+	neg.l	%d6
+	moveq	#1,%d3
+	move.l	%a1,%d0
+	move.l	%a2,%d1
+	move.l	%a3,%d2
+2:	lsl.l	#3,%d4                          /* its width, 16.16 */
+	move.l	%d6,%d7
+	tst.l	%d2
+	bmi	.Labove\@
+	add.l	%d2,%d7
+	cmp.l	68(%sp),%d7
+	bgt	.Lbelow\@
+3:	move.l	%d2,%d7
+	lsl.l	#5-\ls,%d7
+	add.l	#16>>\ls,%d7
+	sub.l	%d1,%d7                         /* from its end to the middle of the first line */
+	cmp.l	#32,%d6
+	bge	.Ltall\@
+	divs.l	%d5,%d4
+	muls.l	%d4,%d7
+	lsl.l	#5-\ls,%d4
+4:	lsl.l	#8,%d0
+	move.l	%d6,%d5
+	lsl.l	#3,%d0
+	subq.l	#1,%d5
+	add.l	%d0,%d7
+	.if	\hard
+	move.l	80(%sp),%d0
+	tst.w	%d3
+	beq	5f
+	neg.l	%d0
+	add.l	#0x10000,%d0
+5:	add.l	%d0,%d7
+	.endif
+	tst.l	%d5
+	beq	.Lone\@
+	muls.l	%d4,%d5
+	add.l	%d7,%d5                         /* x on its last line */
+	cmp.l	72(%sp),%d7
+	bcc	.Lside\@
+	cmp.l	72(%sp),%d5
+	bcc	.Lside\@
+	.if	\ls                             /* kind() and middle() */
+	move.l	%d4,%d5
+	bpl	5f
+	neg.l	%d5
+5:	lsl.l	#\ls,%d5
+	cmp.l	#1<<15,%d5
+	bhi	.Lwide\@
+.Lmiddle\@:
+	move.l	%d2,%d5
+	neg.l	%d5
+	and.l	#(1<<\ls)-1,%d5
+	beq	5f
+	cmp.l	%d6,%d5
+	ble	6f
+	move.l	%d6,%d5
+	bra	6f
+5:	moveq	#1<<\ls,%d5
+6:	subq.l	#1,%d5
+	muls.l	%d4,%d5
+	asr.l	#1,%d5
+	add.l	%d5,%d7
+	.endif
+.Lrow\@:
+	move.l	%d2,%d5
+	and.l	(%sp),%d5
+	.if	\ls
+	lsr.l	#\ls,%d5
+	.endif
+	mulu.l	#ROW,%d5
+	add.l	%d5,%d7
+.Lstore\@:
+	move.l	12(%a5),%a6                     /* a free one */
+	move.l	(%sp),%d0
+	move.l	%d2,%d5
+	add.l	%a5,%a6
+	and.l	%d0,%d5
+	move.l	76(%sp),%d1
+	sub.l	%d5,%d0
+	move.l	12(%a6),12(%a5)
+	addq.l	#1,%d0
+	lsr.l	%d1,%d2
+	swap	%d0
+	moveq	#0,%d5
+	move.w	%d6,%d0
+	move.w	(%a4,%d2.l*2),%d5
+	move.l	%d7,(%a6)
+	lsl.l	#4,%d5
+	move.l	%d4,4(%a6)
+	or.l	%d3,%d5
+	move.l	%d0,8(%a6)
+	move.l	%d5,12(%a6)
+	sub.l	%a5,%a6
+	move.l	%a6,%d0
+	lsr.l	#4,%d0
+	move.w	%d0,(%a4,%d2.l*2)
+.Lnext\@:
+	cmp.l	56(%sp),%a0
+	bne	.Lpoint\@
+.Lend\@:
+	addq.l	#4,%sp
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+.Lflat\@:                               /* between two lines */
+	move.l	%d0,%a1
+	move.l	%d1,%a2
+	cmp.l	56(%sp),%a0
+	bne	.Lpoint\@
+	bra	.Lend\@
+.Lleft\@:
+	tst.l	%a1
+	bgt	1b
+	bra	.Lnext\@
+.Labove\@:                              /* d7: its lines */
+	add.l	%d2,%d6
+	ble	.Lnext\@
+	moveq	#0,%d2
+	move.l	%d6,%d7
+	cmp.l	68(%sp),%d7
+	ble	3b
+.Lbelow\@:
+	move.l	68(%sp),%d6
+	sub.l	%d2,%d6
+	bgt	3b
+	bra	.Lnext\@
+.Lone\@:                                /* a single line */
+	moveq	#0,%d4
+	move.l	%d7,%d5
+	cmp.l	72(%sp),%d7
+	bcs	.Lrow\@
+.Lside\@:                               /* it goes over a side */
+	cmp.l	72(%sp),%d7
+	blt	5f
+	cmp.l	72(%sp),%d5
+	bge	.Lnext\@
+5:	addq.l	#6,%d3
+	bra	.Lstore\@
+	.if	\ls
+.Lwide\@:
+	.if	\ls == 2
+	addq.l	#2,%d3
+	cmp.l	#1<<16,%d5
+	bls	.Lmiddle\@
+	addq.l	#2,%d3
+	.else
+	addq.l	#2*\ls,%d3
+	.endif
+	bra	.Lrow\@
+	.endif
+.Ltall\@:                               /* with what the division leaves */
+	move.l	%d3,-(%sp)
+	move.l	%d7,%a6
+	divsl.l	%d5,%d3:%d4
+	and.l	#(32>>\ls)-1,%d7
+	move.l	%d3,%d1
+	muls.l	%d7,%d3
+	lsl.l	#5-\ls,%d1
+	muls.l	%d4,%d7
+	divs.l	%d5,%d1
+	lsl.l	#5-\ls,%d4
+	divs.l	%d5,%d3
+	add.l	%d1,%d4
+	add.l	%d3,%d7
+	move.l	%a6,%d5
+	asr.l	#5-\ls,%d5
+	muls.l	%d4,%d5
+	move.l	(%sp)+,%d3
+	add.l	%d5,%d7
+	bra	4b
+	.endm
+
+	rings	ring_1,0
+	rings	ring_2,1
+	rings	ring_4,2
+	rings	ring_hard,0,1
+
+	/* move_whole() of src/play.c. int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box): the points of a ring times m,
+	   the box made larger, and how much y goes up and down in all. a2 to a5 the box, d5 shift, d6 the last y, d7 the sum */
+	.globl	move_whole
+	.balignw 16,0x4e71
+move_whole:
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	move.l	48(%sp),%a0
+	move.l	52(%sp),%a1
+	move.l	56(%sp),%d0
+	move.l	60(%sp),%a6
+	move.l	64(%sp),%d5
+	move.l	68(%sp),%a2
+	lea	(%a0,%d0.l*8),%a3
+	move.l	%a3,-(%sp)                      /* the end */
+	movem.l	(%a2),%a2-%a5
+	moveq	#0,%d6
+	moveq	#0,%d7
+1:	move.w	(%a1)+,%d0
+	move.w	(%a1)+,%d1
+	ext.l	%d0
+	ext.l	%d1
+	move.l	%d0,%d2
+	move.l	%d1,%d3
+	muls.l	(%a6),%d2
+	muls.l	4(%a6),%d3
+	muls.l	12(%a6),%d0
+	muls.l	16(%a6),%d1
+	add.l	%d3,%d2
+	add.l	8(%a6),%d2
+	add.l	%d1,%d0
+	add.l	20(%a6),%d0
+	asr.l	%d5,%d2
+	asr.l	%d5,%d0
+	move.l	%d2,(%a0)+
+	cmp.l	%a2,%d2
+	blt	3f
+4:	cmp.l	%a3,%d2
+	bgt	5f
+6:	move.l	%d0,(%a0)+
+	cmp.l	%a4,%d0
+	blt	7f
+8:	cmp.l	%a5,%d0
+	bgt	9f
+2:	sub.l	%d0,%d6
+	bpl	10f
+	neg.l	%d6
+10:	add.l	%d6,%d7
+	move.l	%d0,%d6
+	cmp.l	(%sp),%a0
+	bne	1b
+	addq.l	#4,%sp
+	move.l	48(%sp),%a0
+	move.l	4(%a0),%d1                      /* it began at 0 instead of the last point */
+	move.l	68(%sp),%a0
+	movem.l	%a2-%a5,(%a0)
+	move.l	%d7,%d0
+	sub.l	%d1,%d6
+	bpl	1f
+	neg.l	%d6
+1:	add.l	%d6,%d0
+	tst.l	%d1
+	bpl	1f
+	neg.l	%d1
+1:	sub.l	%d1,%d0
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+3:	move.l	%d2,%a2
+	bra	4b
+5:	move.l	%d2,%a3
+	bra	6b
+7:	move.l	%d0,%a4
+	bra	8b
+9:	move.l	%d0,%a5
+	bra	2b

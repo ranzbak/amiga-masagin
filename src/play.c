@@ -134,16 +134,16 @@ static void tell(int planes)
 	if (inner_) for (i = 0; i < PLANES; i++) if (planes >> i & 1) { cut[i].last = inner; cut[i].d = inside(i, &inner); }
 	inner_ = 0;
 }
-/* The next point. Most lie inside of all planes, as the one before did: nothing is cut between them */
-static void feed_in(int planes, const Corner *c)
+/* The next point. Most lie inside of all planes, as the one before did: nothing is cut between them. 1: it does */
+static int feed_in(int planes, const Corner *c)
 {
 	static int was;                         /* inside, the one before */
 	const f32 far_ = GUARD * c->w;
 	const int in = c->w > DAT_NEAR && c->x < far_ && c->x > -far_ && c->y < far_ && c->y > -far_ && (!(planes >> P_ENDS) || (c->d[0] > 0 && c->d[1] > 0));
-	if (in && was && cut_n) { put(c); inner = *c; inner_ = 1; return; }
+	if (in && was && cut_n) { put(c); inner = *c; inner_ = 1; return 1; }
 	tell(planes);
 	feed(planes, 0, c);
-	was = in;
+	return was = in;
 }
 static void feed_end(int planes)
 {
@@ -207,28 +207,56 @@ static __attribute__((noinline)) void move_tilted(Pt *out, const s16 *p, int n, 
 		p += 2; out->x = (int)((m[0] * x + m[1] * y + m[2]) * w); out->y = (int)((m[3] * x + m[4] * y + m[5]) * w); out++;
 	} while (--n);
 }
-static __attribute__((noinline)) void move_whole(Pt *out, const s16 *p, int n, const int *m, int shift)
+/* the same as long as they are inside of all planes of a shape that is not growing; how many */
+static __attribute__((noinline)) int move_inside(Pt *out, const s16 *p, int n, const f32 *m)
 {
-	const int a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5];
-	do { const int x = F16(p[0]), y = F16(p[1]); p += 2; out->x = a * x + b * y + c >> shift; out->y = d * x + e * y + f >> shift; out++; } while (--n);
+	int i;
+	for (i = 0; i < n; i++, p += 2, out++) {
+		const f32 x = F16(p[0]), y = F16(p[1]), w = m[6] * x + m[7] * y + m[8];
+		f32 by;
+		if (!(w > DAT_NEAR)) break;
+		by = 1 / w;
+		out->x = (int)((m[0] * x + m[1] * y + m[2]) * by); out->y = (int)((m[3] * x + m[4] * y + m[5]) * by);
+		if ((u32)(out->x + GUARD - 1) > 2 * GUARD - 2 || (u32)(out->y + GUARD - 1) > 2 * GUARD - 2) break;
+	}
+	return i;
 }
+/* a ring of a flat shape; makes its box larger, and gives the rows it crosses. src/lines.S has it for the Amiga: half of the time */
+#ifdef __mc68000__
+int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box);
+#else
+static int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box)
+{
+	int rows = 0, last = 0, i;
+	for (i = 0; i < n; i++, p += 2) {
+		const int x = m[0] * F16(p[0]) + m[1] * F16(p[1]) + m[2] >> shift, y = m[3] * F16(p[0]) + m[4] * F16(p[1]) + m[5] >> shift;
+		out[i].x = x; out[i].y = y;
+		if (x < box[0]) box[0] = x;
+		if (x > box[1]) box[1] = x;
+		if (y < box[2]) box[2] = y;
+		if (y > box[3]) box[3] = y;
+		if (i) rows += y > last ? y - last : last - y;
+		last = y;
+	}
+	return rows + (last > out->y ? last - out->y : out->y - last);
+}
+#endif
 /* In whole numbers if the mesh is flat and near enough: then no sum is above 1 << 30. Pieces of a split shape have the same grid of points
-   and must not differ in how they are rounded, so for them it goes by all of the grid */
-static void move(Pt *out, const s16 *p, int n, const DatMesh *me, const f32 *m)
+   and must not differ in how they are rounded, so for them it goes by all of the grid. Gives how far these are shifted, or 0 */
+static int in_whole(int *whole, const DatMesh *me, const f32 *m)
 {
 	if (!m[6] && !m[7]) {
 		const f32 x0 = F16(me->box[0]), y0 = F16(me->box[1]), x1 = F16(me->box[2]), y1 = F16(me->box[3]);
 		const f32 x = me->hard ? 32767 : abs_(x0) > abs_(x1) ? abs_(x0) : abs_(x1), y = me->hard ? 32767 : abs_(y0) > abs_(y1) ? abs_(y0) : abs_(y1);
 		const f32 a = abs_(m[0]) * x + abs_(m[1]) * y + abs_(m[2]), b = abs_(m[3]) * x + abs_(m[4]) * y + abs_(m[5]), most = a > b ? a : b;
-		int shift = 16, whole[6], i;
+		int shift = 16, i;
 		while (shift > 10 && most * (1 << shift) > 1 << 30) shift--;
 		if (shift > 10) {
 			for (i = 0; i < 6; i++) { const f32 v = m[i] * (1 << shift); whole[i] = (int)(v < 0 ? v - .5f : v + .5f); }
-			move_whole(out, p, n, whole, shift);
-			return;
+			return shift;
 		}
 	}
-	move_tilted(out, p, n, m);
+	return 0;
 }
 static void outline(const DatMesh *me, const DatLod *l, const View *v)
 {
@@ -239,15 +267,31 @@ static void outline(const DatMesh *me, const DatLod *l, const View *v)
 	Corner c = { 0 };
 	int i, k;
 	if (!v->cut) {
-		Pt *const to = draw_room(points);
+		int whole[6], box[4] = { 1 << 30, -(1 << 30), 1 << 30, -(1 << 30) };
+		const int shift = in_whole(whole, me, m);
+		Pt *to = draw_room(points);
 		if (!to) return;
-		move(to, p, points, me, m);
-		for (i = 0; i < n; i++) draw_ring(F16(ring[i]));
+		if (!shift) move_tilted(to, p, points, m);
+		for (i = 0; i < n; i++) {
+			const int some = F16(ring[i]);
+			if (shift) { draw_boxed(some, box, move_whole(to, p, some, whole, shift, box)); to += some; p += 2 * some; } else draw_ring(some);
+		}
 		return;
 	}
 	COUNT(T_TILTED, points);
 	for (i = 0; i < n; i++) {
-		for (k = F16(ring[i]); k; k--, p += 2) { corner(&c, m, F16(p[0]), F16(p[1])); feed_in(v->cut, &c); }
+		int in = 0;
+		for (k = F16(ring[i]); k; k--, p += 2) {
+			Pt *const to = in ? draw_room(cut_n + k) : 0;
+			const int more = to ? move_inside(to + cut_n, p, k, m) : 0;
+			if (more) {
+				cut_n += more; k -= more; p += 2 * more;
+				corner(&inner, m, F16(p[-2]), F16(p[-1])); inner_ = 1;
+				if (!k) break;
+			}
+			corner(&c, m, F16(p[0]), F16(p[1]));
+			in = feed_in(v->cut, &c);
+		}
 		feed_end(v->cut);
 	}
 }

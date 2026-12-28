@@ -25,6 +25,7 @@ void draw_again(int shape, int copies);         /* the shape's points come once 
 INLINE int draw_down(int copies, int copy) { return copies == 1 ? 0 : ((copies == 2 ? 2 : 6) - 4 * copy) * (PIX / 16); }       /* to be added to the y of a copy */
 Pt *draw_room(int n);                           /* for n more points of the shape, or 0 */
 void draw_ring(int n);                          /* the next n points there are a ring */
+void draw_boxed(int n, const int *box, int rows);       /* the same if it is known where: x0, x1, y0, y1, may be larger; and how much y goes up and down in all */
 /* after the points: a colour that goes along the shape. red, green, blue at the picture's corner, what a pixel right and a pixel down add;
    65536 = 1. Colours outside of 0..1 are pressed into it over the whole shape */
 void draw_ramp(const float *ramp);

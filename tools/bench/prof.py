@@ -4,7 +4,7 @@
 import bisect, collections, subprocess, sys
 elf, T = sys.argv[1:3]
 sym = sorted((int(l.split()[0], 16), l.split()[-1]) for l in subprocess.run([T+'objdump', '-t', elf], capture_output=True, text=True).stdout.splitlines()
-             if ' .text' in l and (' F ' in l or 'am_' in l or 'edges_' in l))
+             if ' .text' in l and (' F ' in l or l.split()[-1].startswith(('am_', 'edges_', 'ring_', 'move_'))))
 at, n, last, on, keep = collections.Counter(), collections.Counter(), 0, 0, None
 for l in sys.stdin:
     if l.startswith('STAMP'): on += 1; keep = (at.copy(), n.copy()); continue

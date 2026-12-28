@@ -78,10 +78,10 @@ static void a_rows(void)
 }
 /* ------------------------------------------------------------------ edges */
 static Pt some[256];
-static void again(void) { int b; nedge = 1; for (b = 0; b < draw_h / BAND + 2; b++) heads[b] = 0; head = heads; }
+static void again(void) { int b; for (b = 0; b < 600; b++) edge[b].next = b + 1 << 4; for (b = 0; b < draw_h / BAND + 2; b++) heads[b] = 0; head = heads; }
 static void zigzag(int tall, int side) { int i; seed = 7; for (i = 0; i < 256; i++) { some[i].x = PIX * 40 + i * 70 + (i & 1 ? side : 0); some[i].y = PIX * 40 + (i & 1 ? tall : 0) + (int)(rnd() % 13); } }
 /* how: 0 to 2: 1 << how lines a row; 3, 4: a copy of 4, of 2; 5: hard */
-static void make(int n, int how) { if (how == 5) ring_hard(some, n, 0x6000); else if (how == 2) ring2(some, n, 0); else if (how == 1 || how == 4) ring1(some, n, 0); else ring0(some, n, 0); }
+static void make(int n, int how) { static const u8 lines[6] = { 0, 1, 2, 0, 1, 0 }; ring_edges(some, n, lines[how], how == 5 ? 0x6000 : 0); left_of_it(some, n, lines[how], how == 5 ? 0x6000 : 0); }
 static void add_edges(int b, int how)
 {
 	static const u8 lines[6] = { 0, 1, 2, 0, 1, 0 };
