@@ -23,6 +23,9 @@ simulated runs, in C and in AMMX, equals the PC's.
    `src/data.h`), as levels of detail do for outlines. Before that a vine at rest took 3 to 4 M clocks a picture: of its 1,680 triangles 470 were cut each time,
    at 2,050 clocks a cut, and there were no levels.
 
+6. **What nobody sees is not drawn** (2026-12-28, `tools/hide.c`). The demo is the same each time, so the PC finds out which meshes are covered, off the
+   picture or shut out by the mask, and the keys of `masagin.dat` say so. The section below has the figures.
+
 ## The loops
 A span is a row of a shape with both its soft ends and the gap to the next.
 
@@ -50,7 +53,7 @@ A span is a row of a shape with both its soft ends and the gap to the next.
 `play_frame()` with AMMX, caches empty before each; two pictures a scene, an ordinary one and a heavy one. M clocks, without the copy to the card;
 the pictures a second are with 1.8 M clocks for that. They are as the player draws them; the last
 column is for those that have copies for blur. The costs of `budget.py` are fitted to these pictures and others: 7 % off on average, at most 18 % where a picture takes more than 3 M clocks.
-Those with growing shapes were measured again after decision 5 (scenes 1, 2, 4, 9 and 13, 121.75 s and 336.75 s), and 174.25 s, which has no copies any more.
+All are from before decision 6, with what nobody sees. Those with growing shapes were measured again after decision 5 (scenes 1, 2, 4, 9 and 13, 121.75 s and 336.75 s), and 174.25 s, which has no copies any more.
 
 | # | scene | s | M clocks | costs say | pictures a second | without blur |
 |---|---|---|---|---|---|---|
@@ -104,23 +107,65 @@ AGA at 320x180, chip RAM taken to be as fast as other memory:
 
 | # | scene | 640x360 | without blur | 320x180 | without blur |
 |---|---|---|---|---|---|
-| 1 | flutepart | 27.0 / 21.6 | 28.8 / 21.6 | 35.0 / 31.0 | 44.8 / 32.5 |
-| 2 | bellydub | 25.6 / 15.9 | 28.8 / 15.9 | 32.1 / 22.6 | 43.8 / 22.6 |
-| 3 | mysticdub | 10.7 / 5.3 | 10.7 / 5.3 | 13.8 / 10.2 | 13.8 / 10.2 |
+| 1 | flutepart | 27.0 / 21.6 | 28.8 / 21.7 | 35.0 / 31.0 | 44.8 / 32.5 |
+| 2 | bellydub | 25.7 / 15.9 | 28.8 / 15.9 | 32.1 / 22.7 | 43.8 / 22.7 |
+| 3 | mysticdub | 12.8 / 8.4 | 12.8 / 8.4 | 18.2 / 13.9 | 18.2 / 13.9 |
 | 4 | stallingangle | 28.8 / 23.3 | 31.1 / 23.3 | 37.9 / 30.5 | 49.9 / 38.8 |
-| 5 | sidrevival | 16.6 / 7.3 | 16.6 / 7.3 | 24.5 / 15.7 | 24.5 / 15.7 |
-| 6 | betterland | 23.3 / 19.3 | 23.3 / 19.3 | 36.4 / 30.4 | 38.0 / 30.6 |
-| 7 | sugarfairy | 16.9 / 11.1 | 16.9 / 11.1 | 23.4 / 15.4 | 23.4 / 15.4 |
+| 5 | sidrevival | 17.3 / 7.8 | 17.3 / 7.8 | 26.7 / 16.2 | 26.7 / 16.2 |
+| 6 | betterland | 24.1 / 22.1 | 24.1 / 22.1 | 37.0 / 31.2 | 38.0 / 33.1 |
+| 7 | sugarfairy | 18.4 / 11.7 | 18.4 / 11.7 | 25.4 / 16.3 | 25.4 / 16.3 |
 | 8 | itsallright | 35.4 / 25.5 | 43.4 / 31.4 | 59.7 / 37.2 | 67.8 / 50.0 |
-| 9 | eternalhappiness | 12.5 / 8.4 | 12.5 / 8.4 | 20.6 / 12.5 | 20.6 / 12.5 |
+| 9 | eternalhappiness | 12.5 / 8.5 | 12.5 / 8.5 | 20.8 / 12.7 | 20.8 / 12.7 |
 | 10 | turbulences | 11.2 / 9.0 | 11.2 / 9.0 | 21.0 / 17.4 | 21.0 / 17.4 |
-| 11 | aurevoir | 16.2 / 12.7 | 16.2 / 12.7 | 21.9 / 16.0 | 21.9 / 16.0 |
-| 12 | readysteadygo | 12.4 / 5.9 | 12.4 / 5.9 | 19.7 / 9.7 | 19.7 / 9.7 |
-| 13 | evolution | 9.8 / 7.7 | 9.8 / 7.7 | 14.7 / 11.7 | 14.7 / 11.7 |
-| 14 | alienvisit | 15.7 / 12.6 | 15.7 / 12.6 | 20.9 / 17.4 | 20.9 / 17.4 |
-| 15 | showdown | 13.9 / 6.2 | 13.9 / 6.2 | 22.4 / 11.1 | 22.4 / 11.1 |
+| 11 | aurevoir | 18.7 / 16.8 | 18.7 / 16.8 | 27.2 / 24.0 | 27.7 / 24.0 |
+| 12 | readysteadygo | 12.5 / 6.1 | 12.5 / 6.1 | 19.7 / 10.9 | 19.7 / 10.9 |
+| 13 | evolution | 10.1 / 8.1 | 10.1 / 8.1 | 15.4 / 12.2 | 15.4 / 12.2 |
+| 14 | alienvisit | 19.2 / 13.8 | 19.2 / 13.8 | 27.5 / 19.1 | 27.5 / 19.1 |
+| 15 | showdown | 14.4 / 6.2 | 14.4 / 6.2 | 22.9 / 11.2 | 22.9 / 11.2 |
 | 16 | credits | 44.9 / 39.7 | 45.0 / 40.0 | 61.3 / 55.6 | 61.5 / 56.2 |
-|  | whole demo | 17.6 / 9.0 | 17.6 / 9.0 | 25.4 / 13.6 | 25.6 / 13.6 |
+|  | whole demo | 20.0 / 9.2 | 20.0 / 9.2 | 28.3 / 14.7 | 29.4 / 14.7 |
+
+## What nobody sees
+Clocks of a picture by the costs of `budget.py`, one each 0.5 s at 640x360 with blur: with everything (`host -w`, the same as the player before it drew), and
+without what nobody sees. The bound: without every mesh that could go and no pixel would change, found by trying each of them in 473 pictures of the
+player before. Some of that is chance, and a moment later the mesh shows. Pictures a second: all pictures over all their time, with 1.8 M clocks for the copy.
+
+| # | scene | M clocks before | after | less | bound | pictures a second before | after |
+|---|---|---|---|---|---|---|---|
+| 1 | flutepart | 2.54 | 2.53 | 0.3 % | 4.5 % | 26.2 | 26.2 |
+| 2 | bellydub | 3.13 | 3.12 | 0.4 % | 3.5 % | 23.0 | 23.1 |
+| 3 | mysticdub | 9.97 | 7.95 | 20.3 % | 29.4 % | 9.6 | 11.6 |
+| 4 | stallingangle | 2.54 | 2.54 | 0.0 % | 11.2 % | 26.2 | 26.2 |
+| 5 | sidrevival | 6.53 | 6.01 | 7.9 % | 16.2 % | 13.6 | 14.5 |
+| 6 | betterland | 3.08 | 2.74 | 11.1 % | 25.2 % | 23.2 | 25.0 |
+| 7 | sugarfairy | 5.42 | 4.51 | 16.8 % | 24.5 % | 15.7 | 18.0 |
+| 8 | itsallright | 1.61 | 1.61 | 0.0 % | 13.8 % | 33.3 | 33.3 |
+| 9 | eternalhappiness | 7.10 | 6.99 | 1.6 % | 6.0 % | 12.7 | 12.9 |
+| 10 | turbulences | 8.84 | 8.84 | 0.0 % | 0.0 % | 10.7 | 10.7 |
+| 11 | aurevoir | 5.13 | 4.03 | 21.4 % | 29.9 % | 16.4 | 19.5 |
+| 12 | readysteadygo | 8.42 | 7.93 | 5.8 % | 9.7 % | 11.1 | 11.7 |
+| 13 | evolution | 9.95 | 9.37 | 5.9 % | 14.4 % | 9.7 | 10.2 |
+| 14 | alienvisit | 5.29 | 4.14 | 21.7 % | 26.6 % | 16.0 | 19.1 |
+| 15 | showdown | 8.86 | 8.78 | 0.9 % | 5.5 % | 10.6 | 10.7 |
+| 16 | credits | 0.82 | 0.82 | 0.0 % | 0.1 % | 43.3 | 43.3 |
+|  | whole demo | 5.57 | 5.11 | 8.2 % | 14.6 % | 15.4 | 16.4 |
+
+Three pictures in the simulation (AP68080 `0547e19`, AMMX, caches empty before each), the same program with everything and without what nobody sees:
+
+| s | M clocks before | after | less | by the costs |
+|---|---|---|---|---|
+| 73.75 | 8.97 | 6.89 | 23.3 % | 22.3 % |
+| 309.25 | 5.06 | 4.01 | 20.6 % | 17.9 % |
+| 406.75 | 6.79 | 6.41 | 5.6 % | 5.5 % |
+
+At 320x180 it is 10.1 % less, 23.4 to 25.3 pictures a second; one each 0.17 s instead of 0.5 s gives 8.6 % at 640x360.
+
+- `tools/hide.c` runs the player itself and works out for each stretch between two records how far each mesh goes, so what it says holds between the moments
+  it looked at, too. A part of a key where the sample lines change (rule 2), or that may have blur, draws everything: 64.75 s is one, with 22.2 M clocks.
+- The player leaves out by itself what lies between two sample lines: shapes with hundreds of points in one pixel, in scenes 7, 11 and 14.
+- `masagin.dat` has 569 KB more, for 9,506 keys instead of 5,877 and their lists.
+- Keys in 8 parts instead of 4 and a closer look at where the sample lines change: 8.4 % instead of 8.2, for 320 KB more. Not taken.
+- Shorter steps, 2 pixels instead of 4: the same, in twice the time.
 
 ## The copy to the card
 `to_card()` leaves out blocks of 8 pixels that stay black or white; `to_card_any()` (`src/copy.h`) those that stay in any one colour,
