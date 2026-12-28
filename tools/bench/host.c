@@ -149,11 +149,12 @@ static void skips(float t)
 }
 int main(int argc, char **argv)
 {
-	static const char *const names[T_N] = { "shapes", "rings", "points", "edges", "lefts", "shapebands", "pieces", "crossings", "clamped", "leftrows", "rows", "blocks", "quiet", "busy",
-		"fullruns", "blendruns", "fullpx", "blendpx", "blendnew", "ramppx", "rampblendpx", "hits" };
+	static const char *const names[T_N] = { "shapes", "rings", "points", "edges", "lefts", "shapebands", "pieces", "crossings", "clamped", "rows", "blocks", "quiet", "busy",
+		"fullruns", "blendruns", "fullpx", "blendpx", "blendnew", "ramppx", "rampblendpx", "hits",
+		"chunks", "stillpx", "stillblendpx" };
 	const char *const what = argc > 1 ? argv[1] : ""; float t; int i;
 	#define ROOM(n) aligned_alloc(16, (n) + 15 & ~15)
-	band = ROOM(W * 4 * 16); cells = ROOM(STRIDE * 2 * 16); marks = ROOM(MARKS * 16); line = ROOM(W * 4 + 64); heads = ROOM(200000); edge = ROOM(MAXEDGE * sizeof(Edge));
+	band = ROOM(W * 4 * 16); cells = ROOM(STRIDE * 2 * 16); marks = ROOM(MARKS * 16); line = ROOM(W * 4 + 64); heads = ROOM(200000); order = ROOM(200000); edge = ROOM(MAXEDGE * sizeof(Edge));
 	was = ROOM(W * H / 8); was_any = ROOM(W * H / 4); frame = ROOM(W * 4 * 368); card = ROOM(W * H * 4); pic = malloc(1 << 26);
 	memset(cells, 0, STRIDE * 2 * 16); memset(marks, 0, MARKS * 16); memset(heads, 0, 200000);
 	if (!strcmp(what, "count")) {

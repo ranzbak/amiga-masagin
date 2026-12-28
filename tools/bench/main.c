@@ -35,11 +35,13 @@ static u32 sum_of(const void *p, int n)
 
 #ifdef HOST
 #define FLUSH ((void)0)
+#define STAMP ((void)0)
 static void report(const char *name, const char *unit, u32 n, u32 cold, u32 warm, u32 sum) { (void)cold; (void)warm; printf("%s|%s|%u|%08x\n", name, unit, n, sum); }
 static char namebuf[200];
 #define NAME(...) (sprintf(namebuf, __VA_ARGS__), namebuf)
 #else
 #define FLUSH __asm__ volatile("nop\n cpusha %bc\n nop")
+#define STAMP stamp()           /* PROFILE=1: from here, to here */
 #define LOG (*(volatile u32 *)0x0100F104)
 static void report(const char *name, const char *unit, u32 n, u32 cold, u32 warm, u32 sum) { (void)name; (void)unit; (void)n; LOG = cold; LOG = warm; LOG = sum; }
 #define NAME(...) ""
@@ -78,8 +80,6 @@ static Pt points[1024];
 static s16 raw[2048];
 /* a ring of n edges, h sixteenths high, going dx sixteenths sideways */
 static void zigzag(int n, int h, int dx) { int i; for (i = 0; i < n; i++) { points[i].x = 160 + (i * 37 & 4095) + (i & 1 ? dx : 0); points[i].y = 3 + (i * 5 & 15) + (i & 1 ? h : 0); } }
-static float fx[257], fy[257];
-static __attribute__((noinline)) void set_float(int n) { int i; for (i = 0; i < n; i++) edge_float(fx[i], fy[i], fx[i + 1], fy[i + 1], 5); }
 static void clear_cells(void) { int i; for (i = 0; i < 8 * STRIDE; i++) cells[i] = 0; for (i = 0; i < 8 * MARKS; i++) marks[i] = 0; }
 static __attribute__((noinline)) void make(int n, int ls) { if (ls == 2) ring_in(points, n, 2, 5); else if (ls) ring_in(points, n, 1, 4); else ring_in(points, n, 0, 3); }
 static void again(void) { int i; for (i = 0; i < 100; i++) heads[i] = 0; head = heads; nedge = 1; }
@@ -100,33 +100,62 @@ static void a_spans(void)       /* what a span costs beside its pixels: some wid
 {
 	static const int widths[] = { 4, 16, 64, 128 };
 	int mode, i, n;
-	for (deep = 0; deep < 2; deep++) for (mode = OPAQUE; mode <= ALPHA; mode++) for (ammx = 0; ammx < 2; ammx++) for (i = 0; i < 4; i++) {
+	for (deep = 0; deep < 2; deep++) for (mode = OPAQUE; mode <= ALPHA; mode++) for (ammx = 0; ammx < 2 - deep; ammx++) for (i = 0; i < 4; i++) {
 		const int w = widths[i];
 		n = spans(w, w + 24, -1); clear_cells();
 		ROWS_BENCH(NAME("spans %d wide, %s, %d bits, %s", w, modes[mode], deep ? 32 : 16, by[ammx]), "span", n, mode, 0, 0, spans(w, w + 24, -1));
 	}
 	/* the same 32 wide, by where they begin */
-	for (deep = 0; deep < 2; deep++) for (i = 0; i < 4; i++) {
-		n = spans(32, 56, i); clear_cells(); ammx = 1;
-		ROWS_BENCH(NAME("spans 32 wide from x mod 4 = %d, opaque, %d bits, AMMX", i, deep ? 32 : 16), "span", n, OPAQUE, 0, 0, spans(32, 56, i));
+	deep = 0; ammx = 1;
+	for (i = 0; i < 4; i++) {
+		n = spans(32, 56, i); clear_cells();
+		ROWS_BENCH(NAME("spans 32 wide from x mod 4 = %d, opaque, 16 bits, AMMX", i), "span", n, OPAQUE, 0, 0, spans(32, 56, i));
 	}
 	for (ammx = 0; ammx < 2; ammx++) for (i = 0; i < 2; i++) {
 		deep = 0; rows_in(OPAQUE, i ? 160 : 16);
 		BENCH(NAME("row of nothing, %d wide, %s", i ? 640 : 64, by[ammx]), "row", 8, , resolve_for(0, 0, OPAQUE)(&r), band, 1);
 	}
 }
+/* all kinds of rows with anything in them: only for the checksums, of the pixels and of what is left of the cells and marks */
+static int at_random(int more)
+{
+	int y, x, left = 0;
+	for (y = 0; y < 8 && more; y++) for (x = rnd() & 63, r.x = 2, r.end = 157; x < 624; x += rnd() % (rnd() & 1 ? 9 : 90)) if (x >= 8) { const int v = (int)(rnd() % 5 - 2) * 64, f = (int)(rnd() % 65); mark(y, x, v - f); cells[y * STRIDE + x + 1] += f; }
+	for (x = 0; x < 8 * STRIDE; x++) left += cells[x] != 0;
+	for (x = 0; x < 8 * MARKS; x++) left += marks[x];
+	return left;
+}
+static void a_check(void)
+{
+	int shade, mode, k, left, i, n;
+	for (k = 0; k < 12; k++) {              /* edges of all kinds, over the sides of the screen, too */
+		const int ls = k % 3, wide = 100 << k % 5 * 2, high = 20 << k % 4 * 2;
+		seed = 99 + k; for (i = 0; i < 256; i++) { points[i].x = (int)(rnd() % (W * 16 + 2 * wide)) - wide; points[i].y = (int)(rnd() % (H * 16 + 800)) - 400; if (i & 1) { points[i].x = points[i - 1].x + (int)(rnd() % (2 * wide)) - wide; points[i].y = points[i - 1].y + (int)(rnd() % high); } }
+		again(); for (i = 0; i < 8; i++) if (ls == 2) ring_in(points + 32 * i, 32, 2, 5); else if (ls) ring_in(points + 32 * i, 32, 1, 4); else ring_in(points + 32 * i, 32, 0, 3);
+		#ifndef HOST
+		in_asm = 1;
+		#endif
+		for (i = left = 0; i < H / 8; i++) { left = left * 5 + sum_of(cells, -STRIDE * 4); for (n = 0; n < MARKS * 8; n++) left = left * 3 + marks[n]; clear_cells(); if (ls == 2) edges2(i, cells, marks, 3); else if (ls) edges1(i, cells, marks, 3); else edges0(i, cells, marks, 3); }
+		clear_cells(); report(NAME("check %d, edges", k), "-", 1, 0, 0, left);
+	}
+	deep = 0;
+	for (shade = 0; shade < 2; shade++) for (mode = OPAQUE; mode <= MULTIPLY; mode++) for (k = 0; k < 4; k++) {
+		rows_in(mode, 160); paint(band, W * 4, k & 1); seed = k * 77 + mode + 1; at_random(1); for (i = 0; i < 3 && k; i++) r.right[i] = k == 1 ? 0 : k == 2 ? r.right[i] * 3 : 1 - i; if (k & 2) { r.alpha = 256 - r.alpha + 20; r.colour = rnd() & 0xffff; }
+		ammx = 1; resolve_for(0, shade, mode)(&r); left = at_random(0); clear_cells();
+		report(NAME("check %d, %s%s", k, modes[mode], shade ? ", ramp" : ""), "-", 1, left, 0, sum_of(band, W * 4) + left);
+	}
+}
 static void a_pixels(void)      /* rows of 640; what is below in one colour, or each pixel another */
 {
 	int mode, i, n;
-	for (deep = 0; deep < 2; deep++) for (n = 0; n < 2; n++) for (mode = n; mode <= MULTIPLY; mode++) for (ammx = 0; ammx < 2; ammx++) {
-		if (ammx && deep && mode > ALPHA) continue;
+	for (deep = 0; deep < 2; deep++) for (n = 0; n < 2; n++) for (mode = n; mode <= MULTIPLY; mode++) for (ammx = 0; ammx < 2 - deep; ammx++) {
 		ROWS_BENCH(NAME("%s, %d bits%s, %s", modes[mode], deep ? 32 : 16, mode ? n ? ", over many colours" : ", over one colour" : "", by[ammx]), "pixel", W * 8, mode, 0, n, full_rows());
 	}
 	for (deep = 0; deep < 2; deep++) for (mode = OPAQUE; mode <= MULTIPLY; mode++) for (ammx = 0; ammx < 2 - deep; ammx++)
 		ROWS_BENCH(NAME("ramp, %s, %d bits, %s", modes[mode], deep ? 32 : 16, by[ammx]), "pixel", W * 8, mode, 1, 0, full_rows());
 	deep = 0; ammx = 1; clear_cells(); for (mode = OPAQUE; mode <= MULTIPLY; mode++) { spans(16, 40, -1); ROWS_BENCH(NAME("spans 16 wide, ramp, %s, 16 bits, AMMX", modes[mode]), "span", 128, mode, 1, 1, spans(16, 40, -1)); }
 	/* a whole-frame buffer: 32 rows of it are more than the cache, too, in 32 bits; cells and marks as in a band */
-	for (deep = 0; deep < 2; deep++) for (mode = OPAQUE; mode <= ALPHA; mode++) for (ammx = 0; ammx < 2; ammx++) {
+	for (deep = 0; deep < 2; deep++) for (mode = OPAQUE; mode <= ALPHA; mode++) for (ammx = 0; ammx < 2 - deep; ammx++) {
 		rows_in(mode, 160);
 		BENCH(NAME("%s, %d bits, no bands, %s", modes[mode], deep ? 32 : 16, by[ammx]), "pixel", W * 64, paint(frame, W * 32 * (1 + deep), 0),
 			{ for (i = 0; i < 8; i++) { full_rows(); r.at = (char *)frame + i * 8 * BYTES; resolve_for(deep, 0, mode)(&r); } }, frame, W * 32);
@@ -140,15 +169,13 @@ static void a_edges(void)       /* made, then drawn */
 	(void)names;
 	for (i = 0; i < 5; i++) {
 		zigzag(256, tall[i], side[i]); if (!i) for (n = 0; n < 256; n++) points[n].y = 40;
-		for (n = 0; n < 257; n++) { fx[n] = points[n & 255].x / 16.f; fy[n] = points[n & 255].y / 16.f; }
 		BENCH(NAME("%s: made", names[i]), "edge", 256, again(), make(256, 2), heads, -1);
-		BENCH(NAME("%s: made, in floats", names[i]), "edge", 256, again(), set_float(256), heads, -1);
 		if (i) for (ls = 2; ls >= 0; ls--) for (how = 0; how < 2; how++) {
 			#ifndef HOST
 			in_asm = how;
 			#endif
 			again(); make(256, ls);
-			for (n = 0, k = 1; k < nedge; k++) n += edge[k].end - edge[k].y;
+			for (n = 0, k = 1; k < nedge; k++) n += edge[k].left;
 			BENCH(NAME("%s: %d lines a row, %s", names[i], 1 << ls, how ? "asm" : "C"), "crossing", n, (again(), make(256, ls), clear_cells()), draw(5, ls), cells, -STRIDE * 4);
 		}
 	}
@@ -158,7 +185,7 @@ static void a_rest(void)        /* the way out: 16 rows; points */
 {
 	static const float m[9] = { 3.1f, -1.7f, 3000, 1.6f, 2.9f, 1500, .00001f, .00002f, 1 }; static const int whole[6] = { 3174, -1740, 3072000, 1638, 2969, 1536000 };
 	int i, n;
-	for (n = 0; n < 2; n++) for (ammx = 0; ammx < 2; ammx++) BENCH(NAME("32 bits to 565, %s, %s", n ? "each pixel another" : "one colour", by[ammx]), "pixel", W * 16, paint(band, W * 8, n), { for (i = 0; i < 16; i++) to_565(line, band + (i & 7) * W, W / 2); }, line, W / 2);
+	for (n = 0; n < 2; n++) BENCH(NAME("32 bits to 565, %s", n ? "each pixel another" : "one colour"), "pixel", W * 16, paint(band, W * 8, n), { for (i = 0; i < 16; i++) to_565(line, band + (i & 7) * W, W / 2); }, line, W / 2);
 	for (out_how = 1; out_how < 3; out_how++) for (n = 0; n < 2; n++) BENCH(NAME("to_card%s, %s", out_how == 1 ? "" : "_any", n ? "each pixel another" : "one colour, there already"), "pixel", W * 16,
 		{ paint(band, W * 4, 1); if (!n) { for (i = 0; i < W * 4; i++) band[i] = 0x30403040; lines_out(band); } }, lines_out(band), card, 1);
 	out_how = 1; BENCH("to_card, black, there already", "pixel", W * 16, { for (i = 0; i < W * 4; i++) band[i] = 0; lines_out(band); }, lines_out(band), card, 1);
@@ -185,16 +212,23 @@ static void a_sound(void)       /* and AGA */
 	BENCH("AGA: 565 to 252 colours", "pixel", 320 * 8, , { for (i = 0; i < 8; i++) to_index(line + 80 * i, (u16 *)(band + 160 * i), 80, i); }, line, 640);
 	BENCH("AGA: c2p32, stored to uncached memory", "pixel", 320 * 8, for (i = 0; i < 640; i++) line[i] = i * 0x01030507, { for (i = 0; i < 8; i++) to_planes(card + i * 10, line + 80 * i, 10, 1600); }, line, 640);
 }
+#ifndef PICS
+#define PICS -1                 /* which pictures: a bit each */
+#endif
+#ifndef BANDS
+#define BANDS 3                 /* in bands of 1 << BANDS rows */
+#endif
 /* whole pictures, once each, with empty caches: they are larger than the caches */
 static void pictures(int others)
 {
-	static const struct { int ls, bs, deep, ammx; } how[] = { { 2, 3, 0, 1 }, { 1, 3, 0, 1 }, { 2, 3, 0, 0 }, { 2, 4, 0, 1 }, { 2, 3, 1, 1 } };
+	static const struct { int ls, bs, deep, ammx; } how[] = { { 2, BANDS, 0, 1 }, { 1, 3, 0, 1 }, { 2, 3, 0, 0 }, { 2, 4, 0, 1 }, { 2, 3, 1, 1 } };
 	static const char hows[] = { 5, 1, 3, 3, 1, 3 };        /* others: how many of these for the demo's; polygons */
 	static const char *const part[5] = { "  made", "  cleared", "  edges", "  resolved", "  out" };
 	int p, k, i;
 	for (p = others ? 0 : blob[1]; p < (others ? blob[1] + 6 : blob[0]); p++) for (k = others && p >= blob[1]; k < (others && p >= blob[1] ? hows[p - blob[1]] : 1); k++) {
 		const int *const in = blob + blob[2 + p];
 		u32 t;
+		if (!(PICS >> p & 1)) continue;
 		out_how = p >= blob[1] && !k ? 2 : 0; ammx = how[k].ammx;
 		for (i = 0; i < 5; i++) spent[i] = 0;
 		for (i = 0; i < W * H / 8; i++) was_any[i] = 1;
@@ -205,7 +239,7 @@ static void pictures(int others)
 		in_asm = ammx;
 		#endif
 		whole = idle = 0; checked = 1;
-		FLUSH; t = clock_(); picture(in + 2, in[!how[k].deep], how[k].ls, how[k].bs, how[k].deep, band, cells, marks, out); t = clock_() - t - idle; checked = 0; spent[4] -= idle;
+		STAMP; FLUSH; t = clock_(); picture(in + 2, in[!how[k].deep], how[k].ls, how[k].bs, how[k].deep, band, cells, marks, out); t = clock_() - t - idle; STAMP; checked = 0; spent[4] -= idle;
 		report(NAME("picture %d, %d lines a row, bands of %d, %d bits, %s", p, 1 << how[k].ls, 1 << how[k].bs, how[k].deep ? 32 : 16, by[how[k].ammx]), "picture", 1, t, t, whole);
 		for (i = 0; i < 5 - !out_how; i++) report(part[i], "part", 1, spent[i], spent[i], 0);
 		#ifdef HOST
@@ -237,7 +271,7 @@ static void copies(void)
 	}
 }
 #ifndef PART                    /* what to run: see bench.sh */
-#define PART 255
+#define PART 511
 #endif
 static void go(int part)
 {
@@ -250,6 +284,7 @@ static void go(int part)
 	if (part & 32) pictures(0);
 	if (part & 64) copies();
 	if (part & 128) pictures(1);
+	if (part & 256) a_check();
 }
 #ifdef HOST
 #include "host.c"
@@ -257,7 +292,7 @@ static void go(int part)
 __attribute__((used, externally_visible)) int main(void)
 {
 	/* what a band needs lies side by side; the pictures come at $80000; the card is not cached */
-	band = (u32 *)0x100000; cells = (s16 *)0x10b000; marks = (u8 *)0x110400; line = (u32 *)0x111c00; heads = (u16 *)0x113000;
+	band = (u32 *)0x100000; cells = (s16 *)0x10b000; marks = (u8 *)0x110400; line = (u32 *)0x111c00; heads = (u16 *)0x113000; order = (u16 *)0x11c000;
 	was = (u8 *)0x124000; edge = (Edge *)0x140000; was_any = (u16 *)0x240000; frame = (u32 *)0x300000; card = (u32 *)0x01700000; blob = (const int *)0x80000; shots = (u32 *)0x400000;
 	go(PART);
 	return 0;

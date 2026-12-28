@@ -13,7 +13,7 @@ for l in sys.stdin:
     c = int(f[0]); pc = int(f[2], 16)
     if on: at[pc] += c-last; n[pc] += 1
     last = c
-if on > 2: at, n = keep                        # else it was cut short: all there is
+if on > 1: at, n = keep                        # up to the last STAMP; else it was cut short: all there is
 total = sum(at.values()); start = [a for a, _ in sym]; by = collections.Counter()
 for pc, c in at.items(): by[sym[max(0, bisect.bisect(start, pc)-1)][1]] += c
 print(f'{total/1e6:.2f} M clocks')

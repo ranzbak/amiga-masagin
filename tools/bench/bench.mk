@@ -2,7 +2,7 @@
 AP68080 ?= ../AP68080
 PLAN    ?= $(HOME)/.cache/masagin/plan
 CORE    ?= 0547e19
-PART    ?= 255
+PART    ?= 511
 B = build/bench
 HOST = $(B)/pictures
 SHAPES = nice -n 19 python3 -I tools/bench/shapes.py

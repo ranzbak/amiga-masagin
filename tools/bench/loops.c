@@ -6,15 +6,20 @@ enum { W = 320, H = 180 };
 #else
 enum { W = 640, H = 360 };
 #endif
-enum { STRIDE = W + 8, MARKS = STRIDE / 4 + 2 };      /* cells and marks a row, some to spare at the right; a mark for each 4 pixels */
+enum { STRIDE = W + 8, MARKS = STRIDE / 4 };          /* cells and marks a row, some to spare at the right; a mark for each 4 pixels */
 enum { OPAQUE, ALPHA, ADD, SUB, INVERT, MULTIPLY };
-enum { FARX = W << 16, MAXEDGE = 65000 };
+enum { FARX = W << 16, ROW = STRIDE << 16, MAXEDGE = 65000 };
 typedef struct { int x, y; } Pt;
-typedef struct { int x, dx; s16 y, end; u16 next; s16 w; } Edge;        /* x: 16.16 on sample line y; dx: a line; end: the line after its last */
+/* What is left of an edge, where it comes into a band. x: 16.16, and ROW for each row of the band above it: so its upper word finds the cell, and
+   a quarter of that the mark. dx: a line on; room: lines from there to the end of the band; left: lines of the edge; next: the place of the next
+   edge in this band, * 16, and how this one goes: 1 up, 2 * K: 1 << K crossings a row, or 2 * SIDE. src/lines.S knows this */
+typedef struct { int x, dx; s16 room, left; u32 next; } Edge;
+enum { SIDE = 3 };                                      /* it goes over a side of the screen: x is without the rows then */
 
 #ifdef HOST                     /* what a picture is made of; names in main.c */
-enum { T_SHAPE, T_RING, T_POINT, T_EDGE, T_LEFT, T_SHAPEBAND, T_PIECE, T_CROSS, T_CLAMP, T_LEFTROW, T_ROW, T_BLOCK, T_QUIET, T_CELL,
-	T_FULLRUN, T_BLENDRUN, T_FULLPX, T_BLENDPX, T_BLENDNEW, T_RAMPPX, T_RAMPBLENDPX, T_HIT, T_N };
+enum { T_SHAPE, T_RING, T_POINT, T_EDGE, T_LEFT, T_SHAPEBAND, T_PIECE, T_CROSS, T_CLAMP, T_ROW, T_BLOCK, T_QUIET, T_CELL,
+	T_FULLRUN, T_BLENDRUN, T_FULLPX, T_BLENDPX, T_BLENDNEW, T_RAMPPX, T_RAMPBLENDPX, T_HIT,
+	T_CHUNK, T_STILLPX, T_STILLBLENDPX, T_N };
 static long tally[T_N];
 #define COUNT(i, n) (tally[i] += (n))
 #else
@@ -25,30 +30,45 @@ static long tally[T_N];
 static Edge *edge;                                      /* MAXEDGE of them, on a multiple of 16: a cache line each */
 static u16 *head;                                       /* this shape's: the edges that begin in a band; 0: none */
 static int nedge = 1;
-INLINE void hang(int x, int dx, int y, int end, int w, int band)        /* 1 << band: sample lines a band */
+/* Where an edge is steep, and most are, the lines of a row lie close to their middle: up to half a pixel in a row they count as one crossing there,
+   up to a whole one as two. A pixel is off by a sixteenth at most. Then x is the middle of the first row's lines */
+INLINE int kind(int dx, int ls)
+{
+	const int wide = (dx < 0 ? -dx : dx) << ls;
+	return !ls || wide <= 1 << 15 ? 0 : ls > 1 && wide <= 1 << 16 ? 1 : ls;
+}
+INLINE int middle(int dx, int lines) { return dx * (lines - 1) >> 1; }
+INLINE void hang(int x, int dx, int y, int end, int up, int ls, int band)       /* 1 << band: sample lines a band */
 {
 	Edge *const e = edge + nedge;
 	u16 *const h = head + (y >> band);
-	e->x = x; e->dx = dx; e->y = y; e->end = end; e->w = w; e->next = *h; *h = nedge++;
+	const int in = y & (1 << band) - 1, left = end - y, last = x + dx * (left - 1), S = 1 << ls;
+	int k = SIDE;
+	if (x >= 0 && last >= 0 && x < FARX && last < FARX) {
+		k = kind(dx, ls);
+		if (k < ls) { const int part = -y & S - 1; x += middle(dx, !part ? S : part < left ? part : left); }
+		x += (in >> ls) * ROW;
+	}
+	e->x = x; e->dx = dx; e->room = (1 << band) - in; e->left = left; e->next = *h << 4 | k << 1 | up; *h = nedge++;
 }
 INLINE void one_edge(int ax, int ay, int ak, int bx, int by, int bk, int ls, int band, int lines)
 {
 	const int sh = 4 - ls;
-	int w = 256 >> ls, t, d;
-	if (ak > bk) { t = ax; ax = bx; bx = t; t = ay; ay = by; by = t; t = ak; ak = bk; bk = t; w = -w; }
+	int up = 0, t, d;
+	if (ak > bk) { t = ax; ax = bx; bx = t; t = ay; ay = by; by = t; t = ak; ak = bk; bk = t; up = 1; }
 	if (bk <= 0 || ak >= lines || (ax >= W * 16 && bx >= W * 16)) return;
 	if (ak < 0) ak = 0;
 	if (bk > lines) bk = lines;
 	d = (bx - ax) * 4096 / (by - ay);                       /* 1/16 row on */
 	COUNT(T_EDGE, 1);
-	hang(ax * 4096 + d * ((ak << sh) + (1 << sh >> 1) - ay), d * (1 << sh), ak, bk, w, band);
+	hang(ax * 4096 + d * ((ak << sh) + (1 << sh >> 1) - ay), d * (1 << sh), ak, bk, up, ls, band);
 }
 INLINE void left_edge(int a, int b, int ls, int band, int lines)
 {
 	a = a < 0 ? 0 : a > lines ? lines : a; b = b < 0 ? 0 : b > lines ? lines : b;
 	if (a == b) return;
 	COUNT(T_LEFT, 1);
-	if (a < b) hang(0, 0, a, b, 256 >> ls, band); else hang(0, 0, b, a, -(256 >> ls), band);
+	if (a < b) hang(0, 0, a, b, 0, ls, band); else hang(0, 0, b, a, 1, ls, band);
 }
 /* A ring. An edge between two sample lines ends at the first test: most of the short ones. Whatever a ring does left of the screen counts
    only by the lines where it goes there and comes back: one upright edge at 0 */
@@ -69,112 +89,87 @@ INLINE void ring_in(const Pt *p, int n, int ls, int band)
 	} while (--n);
 	if (out) left_edge(from, pk, ls, band, lines);
 }
-/* the same edge from floats, as Gravity's edge() does it: only to compare */
-INLINE void edge_float(float ax, float ay, float bx, float by, int band)
+/* one crossing, w of 256 */
+INLINE void cross(s16 *c, u8 *m, int x, int w, int up)
 {
-	int w = 64, k0, k1;
-	float s;
-	if (ay > by) { float t = ax; ax = bx; bx = t; t = ay; ay = by; by = t; w = -w; }
-	if (by <= 0 || ay >= H) return;
-	k0 = ay <= 0 ? 0 : (int)(ay * 4 + .5f); k1 = by >= H ? H * 4 : (int)(by * 4 + .5f);
-	if (k0 >= k1 || (ax >= W && bx >= W)) return;
-	s = (bx - ax) / (by - ay);
-	hang((int)((ax + s * ((k0 + .5f) * .25f - ay)) * 65536), (int)(s * 16384), k0, k1, w, band);
-}
-
-INLINE void cross(s16 *c, u8 *m, int x, int ls, int down)
-{
-	const int i = x >> 16, w = 256 >> ls, f = x >> 8 + ls & (w - 1);
-	s16 *const q = c + i;
+	const int i = x >> 16, f = (x >> 8 & 255) * w >> 8;
 	COUNT(T_HIT, 1);
-	if (down) { q[0] += w - f; q[1] += f; } else { q[0] -= w - f; q[1] -= f; }
-	m[i >> 2] = 1;                                          /* q[1] may be in the next block: resolve() looks */
+	if (up) { c[i] -= w - f; c[i + 1] -= f; } else { c[i] += w - f; c[i + 1] += f; }
+	m[i >> 2] = 1;                                          /* c[i + 1] may be in the next block: resolve() looks */
 }
-#ifdef __mc68000__              /* src/lines.S */
-typedef int Lines(s16 *c, u8 *m, int x, int step, int n);
-Lines lines_d0, lines_d1, lines_d2, lines_u0, lines_u1, lines_u2;
-static int in_asm;              /* use them */
-#endif
-/* whole rows, 1 << k crossings in each */
-INLINE int whole_rows(s16 *c, u8 *m, int x, int dx, int rows, int ls, int k, int down)
+/* n lines of an edge that is on the screen there, room of them to the end of the band; gives the x after them */
+INLINE int lines_in(s16 *c, u8 *m, int x, const int dx, int n, int room, int ls, int k, int up)
 {
-	const int step = dx << ls - k;
-	x += (step - dx) >> 1;
-#ifdef __mc68000__
-	if (in_asm && (k || rows > 1)) {
-		static Lines *const by[2][3] = { { lines_u0, lines_u1, lines_u2 }, { lines_d0, lines_d1, lines_d2 } };
-		x = by[down][k](c, m, x, step, k ? rows : rows >> 1);
-		if (k || !(rows & 1)) return x - ((step - dx) >> 1);
-		c += (rows - 1) * STRIDE; m += (rows - 1) * MARKS; rows = 1;
-	}
-#endif
-	do {
-		cross(c, m, x, k, down); x += step;
-		if (k > 0) { cross(c, m, x, k, down); x += step; }
-		if (k > 1) { cross(c, m, x, k, down); x += step; cross(c, m, x, k, down); x += step; }
-		c += STRIDE; m += MARKS;
-	} while (--rows);
-	return x - ((step - dx) >> 1);
-}
-/* Lines y to end of an edge that is on the screen there; gives the x after them. Where an edge is steep, and most are, the lines of a row
-   lie within a quarter of a pixel or so to both sides of their middle: they count as one, there. A pixel is off by a sixteenth at most */
-INLINE int lines_in(s16 *c, u8 *m, int x, const int dx, int y, int end, int ls, int down)
-{
-	const int S = 1 << ls, wide = (dx < 0 ? -dx : dx) << ls;
-	int n = end - y, part = -y & S - 1, rows;
+	const int S = 1 << ls, w = 256 >> ls;
+	int part = room & S - 1, rows;
 	COUNT(T_CROSS, n);
 	if (part) {
 		if (part > n) part = n;
 		n -= part;
-		do { cross(c, m, x, ls, down); x += dx; } while (--part);
-		c += STRIDE; m += MARKS;
+		if (k < ls) { cross(c, m, x, part * w, up); x += (dx * (part + S) >> 1) + ROW; }
+		else { do { cross(c, m, x, w, up); x += dx; } while (--part); x += ROW; }
 	}
-	if ((rows = n >> ls)) {
-		if (ls && wide <= 1 << 15) x = whole_rows(c, m, x, dx, rows, ls, 0, down);
-		else if (ls > 1 && wide <= 1 << 16) x = whole_rows(c, m, x, dx, rows, ls, 1, down);
-		else x = whole_rows(c, m, x, dx, rows, ls, ls, down);
-		c += rows * STRIDE; m += rows * MARKS;
+	for (rows = n >> ls; rows; rows--) {
+		if (!k) { cross(c, m, x, 256, up); x += dx * S; }
+		else if (k < ls) { cross(c, m, x - dx, 128, up); cross(c, m, x + dx, 128, up); x += dx * S; }
+		else { int i; for (i = 0; i < S; i++) { cross(c, m, x, w, up); x += dx; } }
+		x += ROW;
 	}
-	for (n &= S - 1; n; n--) { cross(c, m, x, ls, down); x += dx; }
+	if ((n &= S - 1)) {
+		if (k < ls) cross(c, m, x - (dx * (S - n) >> 1), n * w, up);
+		else do { cross(c, m, x, w, up); x += dx; } while (--n);
+	}
 	return x;
 }
 /* the same where it goes over a side of the screen */
-static __attribute__((noinline)) int lines_over(s16 *c, u8 *m, int x, int dx, int y, int end, int ls, int w)
+static __attribute__((noinline)) void lines_over(s16 *c, u8 *m, int x, int dx, int n, int room, int ls, int band, int up)
 {
-	COUNT(T_CLAMP, end - y);
-	while (y < end) {
-		const int v = x < 0 ? 0 : x > FARX ? FARX : x, i = v >> 16, f = (v >> 8 & 255) * w >> 8;
-		c[i] += w - f; c[i + 1] += f; m[i >> 2] = 1;
-		x += dx;
-		if (!(++y & (1 << ls) - 1)) { c += STRIDE; m += MARKS; }
+	const int S = 1 << ls, last = x + dx * (n - 1), row = (1 << band) - room >> ls;
+	if (x >= FARX && last >= FARX) return;
+	if (x <= 0 && last <= 0) x = dx = 0;                    /* only by its rows */
+	else if (x < 0 || last < 0 || x >= FARX || last >= FARX) {
+		COUNT(T_CLAMP, n);
+		c += row * STRIDE; m += row * MARKS;
+		do {
+			cross(c, m, x < 0 ? 0 : x > FARX ? FARX : x, 256 >> ls, up);
+			x += dx;
+			if (!(--room & S - 1)) { c += STRIDE; m += MARKS; }
+		} while (--n);
+		return;
 	}
-	return x;
+	{
+		const int k = kind(dx, ls), part = room & S - 1;
+		if (k < ls) x += middle(dx, !part ? S : part < n ? part : n);
+		lines_in(c, m, x + row * ROW, dx, n, room, ls, k, up);
+	}
 }
+#ifdef __mc68000__              /* src/lines.S: edges_in(), with 1, 2, 4 lines a row */
+typedef void Edges(Edge *edge, u16 *head, s16 *cells, u8 *marks, int lines);
+Edges edges_1, edges_2, edges_4;
+static int in_asm;              /* use them */
+#endif
 /* the shape's edges of band b; what goes on hangs in the next band's list then */
 INLINE void edges_in(int b, s16 *cells, u8 *marks, int ls, int band)
 {
-	const int first = b << band, stop = first + (1 << band);
 	int n = head[b];
+#ifdef __mc68000__
+	if (in_asm) { if (n) (ls == 2 ? edges_4 : ls ? edges_2 : edges_1)(edge, head + b, cells, marks, 1 << band); return; }
+#endif
 	head[b] = 0;
 	while (n) {
 		Edge *const e = edge + n;
-		const int next = e->next, y = e->y, dx = e->dx, end = e->end < stop ? e->end : stop, row = y - first >> ls;
+		const int next = e->next, room = e->room, left = e->left, lines = left < room ? left : room, dx = e->dx, up = next & 1, k = next >> 1 & 3;
 		int x = e->x;
-		s16 *const c = cells + row * STRIDE;
-		u8 *const m = marks + row * MARKS;
 		COUNT(T_PIECE, 1);
-		if (!(x | dx)) {                                /* left of the screen */
-			const int w = e->w;
-			int k = y, i;
-			for (i = 0; k < end; i++) { const int to = (k | (1 << ls) - 1) + 1, till = to < end ? to : end; c[i * STRIDE] += w * (till - k); m[i * MARKS] = 1; k = till; COUNT(T_LEFTROW, 1); }
-		} else {
-			const int last = x + dx * (end - y - 1);
-			if (x >= 0 && last >= 0 && x < FARX && last < FARX) {
-				x = e->w > 0 ? lines_in(c, m, x, dx, y, end, ls, 1) : lines_in(c, m, x, dx, y, end, ls, 0);
-			} else x = lines_over(c, m, x, dx, y, end, ls, e->w);
+		if (k == SIDE) { lines_over(cells, marks, x, dx, lines, room, ls, band, up); x += dx * lines; }
+		else {
+			if (!k) x = up ? lines_in(cells, marks, x, dx, lines, room, ls, 0, 1) : lines_in(cells, marks, x, dx, lines, room, ls, 0, 0);
+			else if (k < ls) x = lines_in(cells, marks, x, dx, lines, room, ls, 1, up);
+			else x = lines_in(cells, marks, x, dx, lines, room, ls, ls, up);
+			x -= ROW << band - ls;
 		}
-		if (e->end > stop) { e->x = x; e->y = stop; e->next = head[b + 1]; head[b + 1] = n; }
-		n = next;
+		if (left > room) { e->x = x; e->room = 1 << band; e->left = left - room; e->next = head[b + 1] << 4 | next & 15; head[b + 1] = n; }
+		n = next >> 4;
 	}
 }
 
@@ -276,10 +271,23 @@ INLINE void blend(void *at, int n, u32 s, int a, int mode, int deep)
 		*d++ = now;
 	} while (--n);
 }
+#ifdef HOST                     /* what src/ammx.S finds to be of one colour: 8 blocks at a time */
+static void chunks(int still, int n, u32 rb, u32 g, u32 drb, u32 dg)
+{
+	for (; n > 0; n -= 8) {
+		const int k = 4 * (n < 8 ? n : 8);
+		COUNT(T_CHUNK, 1);
+		if (!drb && !dg || k == 32 && ramp(rb, g, 0) == ramp(rb + 32 * drb, g + 32 * dg, 0)) COUNT(still, k);
+		rb += k * drb; g += k * dg;
+	}
+}
+#else
+#define chunks(still, n, rb, g, drb, dg) ((void)0)
+#endif
 INLINE void fill_ramp(void *at, int n, u32 rb, u32 g, u32 drb, u32 dg, int deep)
 {
 	u32 *d = at;
-	COUNT(T_RAMPPX, 4 * n); COUNT(T_FULLRUN, 1);
+	COUNT(T_RAMPPX, 4 * n); COUNT(T_FULLRUN, 1); chunks(T_STILLPX, n, rb, g, drb, dg);
 	n *= 2;
 	do {
 		const u32 v = ramp(rb, g, deep); rb += drb; g += dg;
@@ -290,7 +298,7 @@ INLINE void fill_ramp(void *at, int n, u32 rb, u32 g, u32 drb, u32 dg, int deep)
 INLINE void blend_ramp(void *at, int n, u32 rb, u32 g, u32 drb, u32 dg, int a, int mode, int deep)
 {
 	int i;
-	COUNT(T_RAMPBLENDPX, 4 * n); COUNT(T_BLENDRUN, 1);
+	COUNT(T_RAMPBLENDPX, 4 * n); COUNT(T_BLENDRUN, 1); chunks(T_STILLBLENDPX, n, rb, g, drb, dg);
 	n *= 4;
 	for (i = 0; i < n; i++) {
 		if (deep) { u32 *const d = (u32 *)at + i; *d = mix(*d, ramp(rb, g, 1), a, mode, 1); } else { u16 *const d = (u16 *)at + PLACE(i); *d = mix(*d, ramp(rb, g, 0), a, mode, 0); }
@@ -362,12 +370,12 @@ ROWS(0) ROWS(1)
 static Resolve *const resolves[2][2][6] = {             /* deep, shade, mode */
 	{ { opaque0, alpha0, add0, sub0, invert0, multiply0 }, { r_opaque0, r_alpha0, r_add0, r_sub0, r_invert0, r_multiply0 } },
 	{ { opaque1, alpha1, add1, sub1, invert1, multiply1 }, { r_opaque1, r_alpha1, r_add1, r_sub1, r_invert1, r_multiply1 } } };
-/* the same in AMMX: src/ammx.S. 0: there is none */
+/* the same in AMMX: src/ammx.S, for 565 */
 static int ammx;
 #ifdef __mc68000__
-Resolve am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply, am_opaque32, am_alpha32, am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply;
-void am_to_565(u32 *out, const u32 *in, int n), am_fill(void *at, u32 pixels, int n);
-static Resolve *const in_ammx[3][6] = { { am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply }, { am_opaque32, am_alpha32, 0, 0, 0, 0 }, { am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply } };     /* the last: with shade, 565 */
+Resolve am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply, am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply;
+void am_fill(void *at, u32 pixels, int n);
+static Resolve *const in_ammx[2][6] = { { am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply }, { am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply } };     /* 565; the second: with shade */
 #endif
 static void clear(void *at, u32 colour, int n, int deep)        /* n * 32 bytes */
 {
@@ -382,13 +390,13 @@ static void clear(void *at, u32 colour, int n, int deep)        /* n * 32 bytes 
 static Resolve *resolve_for(int deep, int shade, int mode)
 {
 #ifdef __mc68000__
-	if (ammx && !(shade && deep) && in_ammx[deep + 2 * shade][mode]) return in_ammx[deep + 2 * shade][mode];
+	if (ammx && !deep) return in_ammx[shade][mode];
 #endif
 	return resolves[deep][shade][mode];
 }
 
 /* ------------------------------------------------------ 3: from 32 bits to RGB565 */
-static __attribute__((noinline)) void c_to_565(u32 *out, const u32 *in, int n)    /* n pairs; one that is as the last is known */
+static __attribute__((noinline)) void to_565(u32 *out, const u32 *in, int n)    /* n pairs; one that is as the last is known */
 {
 	u32 last = ~*in, now = 0;
 	do {
@@ -400,13 +408,6 @@ static __attribute__((noinline)) void c_to_565(u32 *out, const u32 *in, int n)  
 		}
 		*out++ = now;
 	} while (--n);
-}
-static void to_565(u32 *out, const u32 *in, int n)
-{
-#ifdef __mc68000__
-	if (ammx) { am_to_565(out, in, n); return; }
-#endif
-	c_to_565(out, in, n);
 }
 /* --------------------------------------------------------------------- 4: points */
 static __attribute__((noinline)) void move_flat(Pt *out, const s16 *p, int n, const float *m)
@@ -453,6 +454,8 @@ enum { MAXSHAPE = 700, IN = 19 };
 static Shape shape[MAXSHAPE];
 static int nshape;
 static u16 *heads;                                      /* of all shapes; zero between pictures */
+static u16 *order;                                      /* the shapes of the first band, those of the second ... ; each band's as they are drawn */
+static u16 from_[H / 4 + 3];                            /* where in it a band begins */
 static u32 spent[5];                                    /* clocks: set-up, clear, edges, resolve, out */
 INLINE void shapes_in(const int *in, int ls, int bs, int deep)
 {
@@ -470,9 +473,17 @@ INLINE void shapes_in(const int *in, int ls, int bs, int deep)
 		for (i = 0; i < rings; i++) { const int k = *in++; ring_in((const Pt *)in, k, ls, bs + ls); in += 2 * k; }
 	}
 }
-#define PER_S(ls) static __attribute__((noinline)) void setup##ls(const int *in, int bs, int deep) { if (bs == 3) shapes_in(in, ls, 3, deep); else shapes_in(in, ls, 4, deep); } \
-	static __attribute__((noinline)) void edges##ls(int b, s16 *c, u8 *m, int bs) { if (bs == 3) edges_in(b, c, m, ls, ls + 3); else edges_in(b, c, m, ls, ls + 4); }
+#define PER_S(ls) static __attribute__((noinline)) void setup##ls(const int *in, int bs, int deep) { if (bs == 3) shapes_in(in, ls, 3, deep); else shapes_in(in, ls, bs, deep); } \
+	static __attribute__((noinline)) void edges##ls(int b, s16 *c, u8 *m, int bs) { if (bs == 3) edges_in(b, c, m, ls, ls + 3); else edges_in(b, c, m, ls, ls + bs); }
 PER_S(0) PER_S(1) PER_S(2)
+static __attribute__((noinline)) void sort_shapes(int bs)
+{
+	int i, b, n;
+	for (b = 0; b <= (H - 1 >> bs) + 2; b++) from_[b] = 0;
+	for (i = 0; i < nshape; i++) for (b = shape[i].row >> bs; b <= shape[i].end - 1 >> bs; b++) from_[b + 2]++;
+	for (n = 0, b = 2; b <= (H - 1 >> bs) + 2; b++) from_[b] = n += from_[b];
+	for (i = 0; i < nshape; i++) for (b = shape[i].row >> bs; b <= shape[i].end - 1 >> bs; b++) order[from_[b + 1]++] = i;
+}
 typedef void Out(int y, const void *row, int deep);
 static void picture(const int *in, u32 back, int ls, int bs, int deep, void *band, s16 *cells, u8 *marks, Out *out)
 {
@@ -481,17 +492,17 @@ static void picture(const int *in, u32 back, int ls, int bs, int deep, void *ban
 	u32 t = clock_(), u;
 	int b, y, i, k;
 	set[ls](in, bs, deep);
+	sort_shapes(bs);
 	spent[0] += clock_() - t;
 	for (b = 0; b << bs < H; b++) {
 		char *const at = band;
 		const int top = b << bs;
-		Shape *s = shape;
 		t = clock_();
 		clear(at, back, rows * bytes / 32, deep);
 		spent[1] += clock_() - t;
-		for (i = nshape; i; i--, s++) {
+		for (i = from_[b]; i < from_[b + 1]; i++) {
+			Shape *const s = shape + order[i];
 			int from = s->row - top, to = s->end - top;
-			if (from >= rows || to <= 0) continue;
 			if (from < 0) from = 0;
 			if (to > rows) to = rows;
 			head = s->head;

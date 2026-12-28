@@ -1,15 +1,16 @@
 #!/bin/bash
 # bench.sh [PART] [gcc flags]: the loops of loops.c on an AP68080 in RTL, clocks for each beside what the PC says they should give.
 # PART, or a sum of them: 1 spans, 2 pixels, 4 edges, 8 the way out and points, 16 sound and AGA, 32 pictures of the demo, 64 the copy of
-# whole pictures to the card, 128 polygons and the demo's pictures in C, with fewer lines, in other bands (255; that takes hours).
+# whole pictures to the card, 128 polygons and the demo's pictures in C, with fewer lines, in other bands, 256 only checksums: the assembly
+# with edges and rows of all kinds (511; that takes hours). -DPICS=mask: which of the pictures in 32; -DBANDS=2: those in bands of 1 << 2 rows.
 # Needs build/sim.path, the simulator's path, and build/bench/blob and shots, the pictures: see bench.mk. ACK, WAIT: clocks before the
 # first beat of the memory (10), before each beat (0). PROFILE=1: where the clocks go, instead.
 set -e -o pipefail
 cd "$(dirname "$0")/../.."
 T=$(ls -d ~/.vscode/extensions/bartmanabyss.amiga-debug-*/bin/linux/opt/bin | tail -1)/m68k-amiga-elf-
-part=${1:-255}; shift || true
+part=${1:-511}; shift || true
 sim=$(cat build/sim.path) b=build/bench
-d=$(mktemp -d); trap 'rm -r "$d"' EXIT
+d=$(mktemp -d -p $b); trap 'rm -r "$d"' EXIT
 gcc -O2 -fwrapv -DHOST "-DPART=$part" "$@" -Wall -Wextra -Wno-parentheses -Wno-sign-compare -Isrc tools/bench/main.c -lm -o $b/host
 $b/host $b/blob $b/shots > "$d/names"
 # longs at multiples of 4 (-malign-int); without -mno-strict-align GCC then takes each 32-bit argument from the stack in two halves
