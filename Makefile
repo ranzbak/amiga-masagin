@@ -4,7 +4,7 @@ TOOLS  ?= $(lastword $(wildcard $(HOME)/.vscode/extensions/bartmanabyss.amiga-de
 CROSS   = $(TOOLS)/opt/bin/m68k-amiga-elf-
 WARN    = -Wall -Wextra
 # -malign-int alone makes GCC pass each 32-bit argument in two halves
-M68K    = -m68060 -mhard-float -malign-int -mno-strict-align -Ofast -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns
+M68K    = -m68060 -mhard-float -malign-int -mno-strict-align -O3 -fno-math-errno -ffinite-math-only -fno-signed-zeros -fno-trapping-math -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns
 
 BAD     = \s(fint\.|fintx|fmovecr|f[sd]?(sin|cos|tan|etox|log|mod|rem|scale|sgl)|(mul|div)[su]\.l .*,d[0-7],d[0-7]|movep)
 CORE    = src/play.c src/draw.c src/lines.S src/ammx.S
@@ -41,7 +41,7 @@ build:
 
 # the demo's own code on the PC: src/host.c says how to call it
 RENDER  = src/play.c src/draw.c
-HOST    = gcc -g -DHOST -ffast-math -fsingle-precision-constant $(WARN) -Wno-parentheses -Wno-unused-function src/host.c $(RENDER) -lm
+HOST    = gcc -g -DHOST -fno-math-errno -ffinite-math-only -fno-signed-zeros -fno-trapping-math -fsingle-precision-constant $(WARN) -Wno-parentheses -Wno-unused-function src/host.c $(RENDER) -lm
 FILM    = nice -n 19 ffmpeg -nostdin -loglevel error -y -f image2pipe -framerate 30 -c:v ppm -i - -i build/masagin.ogg -c:v libx264 -threads 2 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest
 build/host: src/host.c $(RENDER) $(wildcard src/*.h) | build
 	$(HOST) -O2 -o $@

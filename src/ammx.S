@@ -1,20 +1,23 @@
-/* The renderer's pixel loops in AMMX; in C they are resolve() and to_565() of tools/bench/loops.c, bit for bit the same. The instruction
+/* The renderer's pixel loops in AMMX; in C they are resolve() of src/draw.c, bit for bit the same. The instruction
    macros are from Intrinsic Gravity's ammx.S. No assembler of ours knows the instructions as the core has them, so they are words here:
    am OP,a,b,d is "OP a,b,d". A register is a number: 0-7 D0-D7, 8-31 E0-E23. ('|' starts a comment for this assembler: + stands for or.) */
 #define E(n) (8+(n))
 #define LOAD   0x01
 #define STORE  0x04
-#define PACKUSWB 0x06                           /* am PACKUSWB,to,b,d */
-#define PACK3216 0x07                           /* am PACK3216,to,b,d */
 #define PAND   0x08
 #define POR    0x09
+#define PEOR   0x0a
 #define PADDW  0x11
 #define PSUBW  0x13                             /* d = b - a */
 #define PMULL  0x1b                             /* a b, the low word */
 #define PMUL88 0x18                             /* a b >> 8 */
 #define PMULH  0x1a                             /* a b >> 16 */
+#define PSUBUSB 0x16
 #define PMINSW 0x31
+#define PMINUB 0x32
 #define PMAXSW 0x35
+#define LSLQ   0x38
+#define LSRQ   0x39
 /* <ea> fields */
 #define AI(n) (0x10+(n))
 #define AP(n) (0x18+(n))
@@ -43,454 +46,538 @@
 	.endm
 
 	.text
-	.globl	am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply, am_opaque32, am_alpha32, am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply, am_to_565, am_fill
+	.globl	am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply, am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply, am_fill
 	.equ	M_OPAQUE,0
 	.equ	M_ALPHA,1
 	.equ	M_ADD,2
 	.equ	M_SUB,3
 	.equ	M_INVERT,4
 	.equ	M_MULTIPLY,5
-	.equ	CELLS,648*2                     /* bytes from a row to the next: cells, marks */
+	.equ	CELLS,656*2                     /* bytes from a row to the next: cells, marks */
 	.equ	MARKS,164
 
 /* void am_...(const Rows *): rows of a shape in a band.
-   a0 pixels, a1 cells, a2 marks, a5 the mark behind the last, set so that a search ends there; d2: how much a run is covered.
-   E0 zero, E2 the shape's alpha, E1, E3 to E9 constants, E11 to E13 the colour by its channels, E14 the colour; E15 the row's sum, E16 how much
-   is covered, E23 the pixels made; E17 to E22 are free. With shade the colour changes along the row: E3, E4, E5 are red, green and blue of
-   the next four pixels, 8.8, E1, E10, E14 what four pixels add, and four constants lie in the instructions, a clock more each; a4: the same at the left end of the row (24 bytes), what a row adds */
+   a0 pixels, a1 cells, a2 marks: one block of 4 pixels further in all three; a5 the mark behind the last, set so that a search ends there;
+   a4, a6: from there to the next row's first. d2: the sum where a run begins, d7 rows.
+   A pixel's red and blue lie in one word, 5 bits each with 5 bits of room below: r << 10 + b; its green is alone, where it lies.
+   E0 zero, E1 to E9 constants, E2 the shape's alpha, E10 and E11 the colour as two such words (to multiply: E10 to E12), E14 as it is;
+   E15 the sum of the cells so far, in the first word; E16 how much is covered, E18 and E19 what was there, E23 the pixels made; the others
+   are free. With shade the colour changes along the row: E10 to E12 are red, green and blue of the next four pixels, 8.8 (red: half of it),
+   E13, E14 and STEP3 what four pixels add; at (sp) the same at the left end of the row, and what a row adds; d6, d7: how far down they go.
+   A result can be used two clocks after its instruction, and stored after five: the order below is for that */
+#define ONE  E(9)                               /* shifts take their number modulo 64: this one, */
+#define BY32 E(7)                               /* 0x7e0, */
+#define BY16 0                                  /* and in D0, D4 */
+#define BY48 4
 
-	.macro	with op,n,reg,b,d,shade         /* a constant */
-	.if	\shade
-	ami	\op,\n,\b,\d
-	.else
-	am	\op,\reg,\b,\d
-	.endif
-	.endm
-/* four sums in E16 to 0-256, times the shape's alpha; for RGB565 to a multiple of 8 */
-	.macro	cover mode,deep,shade
-	am	PSUBW,E(16),E(0),E(18)
-	am	PMAXSW,E(16),E(18),E(16)
-	with	PMINSW,256,E(1),E(16),E(16),\shade
-	.if	\mode != M_OPAQUE
-	am	PMUL88,E(2),E(16),E(16)
-	.endif
-	.if	\deep == 0
-	with	PADDW,4,E(3),E(16),E(16),\shade
-	with	PAND,0x1f8,E(4),E(16),E(16),\shade
-	.endif
-	.endm
-/* Four RGB565 pixels with the colour, a channel in each of E18 (red), E19, E20: v + (colour - v) a / 32, rounded down; E16 is a * 8.
-   The results of an instruction can be used two clocks later: so the three channels take turns, and what does not need E16 yet goes
-   between the instructions that make it */
-	.macro	three op,a,ia,b,ib,d
+	.macro	two op,a,b,d                    /* red and blue: \a etc., green: the next register */
 	am	\op,\a,\b,\d
-	am	\op,\a+\ia,\b+\ib,\d+1
-	am	\op,\a+2*\ia,\b+2*\ib,\d+2
+	am	\op,\a+1,\b+1,\d+1
 	.endm
-	.macro	first mode,n                    /* channel n: colour - v, or colour times v */
+	.macro	four mode,shade                 /* + 4: with shade there is no register left for it */
+	.if	\shade && \mode != M_OPAQUE
+	ami	PADDW,4,E(16),E(16)
+	.else
+	am	PADDW,E(3),E(16),E(16)
+	.endif
+	.endm
+/* what the pixels are to become, less what they are: E21, E22. sr: the colour's registers */
+	.macro	first mode,n,sr
 	.if	\mode == M_MULTIPLY
-	am	PMUL88,E(11+\n),E(18+\n),E(21+\n)
+	.if	\n == 0
+	am	PMUL88,\sr,E(19),E(21)
+	am	PMUL88,\sr+1,E(18),E(22)
+	.else
+	am	PMUL88,\sr+2,E(19),E(23)
+	am	PAND,E(5),E(21),E(21)
+	am	PAND,E(7),E(22),E(22)
+	am	PAND,E(8),E(23),E(23)
+	am	PSUBW,E(19),E(21),E(21)
+	am	PSUBW,E(18),E(22),E(22)
+	am	PADDW,E(23),E(21),E(21)
+	.endif
+	.elseif	\mode == M_INVERT
+	.if	\n == 0
+	am	PSUBUSB,E(19),\sr,E(21)         /* a byte for each: down to 0 */
+	am	PSUBW,E(18),\sr+1,E(22)
+	.else
+	am	PSUBW,E(19),E(21),E(21)
+	am	PMAXSW,E(0),E(22),E(22)
+	am	PSUBW,E(18),E(22),E(22)
+	.endif
 	.elseif	\mode != M_ADD && \mode != M_SUB
-	am	PSUBW,E(18+\n),E(11+\n),E(21+\n)
+	.if	\n == 0
+	am	PSUBW,E(19),\sr,E(21)
+	.else
+	am	PSUBW,E(18),\sr+1,E(22)
+	.endif
 	.endif
 	.endm
-	.macro	last mode                       /* the rest of it, and the pixels to E23 */
-	.if	\mode == M_MULTIPLY
-	three	PAND,E(6),1,E(21),1,E(21)
-	three	PSUBW,E(18),1,E(21),1,E(21)
-	.endif
-	.if	\mode == M_INVERT
-	three	PMAXSW,E(0),0,E(21),1,E(21)
-	three	PSUBW,E(18),1,E(21),1,E(21)
-	.endif
+	.macro	last mode,sr                    /* times E16; the pixels to E23 */
 	.if	(\mode == M_ADD) + (\mode == M_SUB)
-	three	PMUL88,E(16),0,E(11),1,E(21)
-	three	PAND,E(6),1,E(21),1,E(21)
-	.else
-	three	PMUL88,E(16),0,E(21),1,E(21)
-	.endif
-	.if	\mode == M_SUB
-	three	PSUBW,E(21),1,E(18),1,E(18)
-	three	PMAXSW,E(0),0,E(18),1,E(18)
-	.else
-	three	PADDW,E(21),1,E(18),1,E(18)
-	.endif
+	am	PMUL88,E(16),\sr,E(21)
+	am	PMUL88,E(16),\sr+1,E(22)
+	two	PAND,E(6),E(21),E(21)
 	.if	\mode == M_ADD
-	three	PMINSW,E(6),1,E(18),1,E(18)
-	.endif
-	am	PAND,E(6),E(18),E(18)
-	am	PAND,E(7),E(19),E(19)
-	am	PMULL,E(9),E(18),E(18)
-	am	POR,E(19),E(20),E(20)
-	am	POR,E(18),E(20),E(23)
-	.endm
-/* The colour of the next four pixels by its channels. To multiply: what to multiply with, the channel + 1, so that it comes to its place
-   after the 8 bits that PMUL88 drops: times 8, green times 4 */
-	.macro	hue mode
-	.if	\mode == M_MULTIPLY
-	ami	PMUL88,1,E(3),E(11)
-	ami	PMUL88,1,E(4),E(12)
-	ami	PMUL88,1,E(5),E(13)
-	am	PADDW,E(1),E(3),E(3)
-	ami	PAND,0xf8,E(11),E(11)
-	ami	PAND,0xfc,E(12),E(12)
-	ami	PAND,0xf8,E(13),E(13)
-	am	PADDW,E(10),E(4),E(4)
-	am	PADDW,E(9),E(11),E(11)
-	ami	PADDW,4,E(12),E(12)
-	am	PADDW,E(9),E(13),E(13)
-	am	PADDW,E(14),E(5),E(5)
+	am	PADDW,E(19),E(21),E(21)
+	am	PADDW,E(18),E(22),E(22)
+	am	PMINUB,E(6),E(21),E(21)
+	am	PMINSW,E(7),E(22),E(22)
 	.else
-	ami	PMUL88,32,E(3),E(11)
-	am	PMUL88,E(9),E(4),E(12)
-	ami	PMULH,32,E(5),E(13)
-	am	PADDW,E(1),E(3),E(3)
-	am	PADDW,E(10),E(4),E(4)
-	am	PADDW,E(14),E(5),E(5)
-	three	PAND,E(6),1,E(11),1,E(11)
+	am	PSUBUSB,E(21),E(19),E(21)
+	am	PSUBW,E(22),E(18),E(22)
+	am	PAND,E(5),E(21),E(23)
+	am	PMAXSW,E(0),E(22),E(22)
+	.endif
+	.else
+	am	PMUL88,E(16),E(21),E(21)
+	am	PMUL88,E(16),E(22),E(22)
+	am	PADDW,E(19),E(21),E(21)
+	am	PADDW,E(18),E(22),E(22)
+	two	PAND,E(6),E(21),E(21)
+	.endif
+	.if	\mode != M_SUB
+	am	PAND,E(5),E(21),E(23)
+	.endif
+	am	PADDW,E(21),E(22),E(22)
+	am	PADDW,E(23),E(22),E(23)         /* red once more: r << 11 */
+	.endm
+	.macro	split                           /* E18 */
+	am	LSRQ,ONE,E(18),E(19)
+	am	PAND,E(8),E(18),E(20)
+	am	PAND,E(5),E(19),E(19)
+	am	PAND,E(7),E(18),E(18)
+	am	POR,E(20),E(19),E(19)
+	.endm
+	.macro	paint mode,shade                /* a block of a run */
+	amm	LOAD,AI(0),0,E(18)
+	split
+	first	\mode,0,(E(10)+11*\shade)
+	first	\mode,1,(E(10)+11*\shade)
+	last	\mode,(E(10)+11*\shade)
+	.endm
+	.macro	step3 mode
+	.if	\mode == M_OPAQUE
+	am	PADDW,E(2),E(12),E(12)
+	.else
+	amd	PADDW,7,48,E(12),E(12)
 	.endif
 	.endm
-	.macro	hue_from step,i                 /* where it starts, from the Rows at a4; to the table at a3 */
-	move.l	44+4*\i(%a4),%d5
+/* The colour of the next four pixels, to E21 and E22. To multiply: E21 to E23, what to multiply with, the channel + 1, so that it comes to
+   its place after the 8 bits that PMUL88 drops: times 8, green times 4 */
+	.macro	hue mode,on=1                   /* on: and a block further */
+	.if	\mode == M_MULTIPLY
+	am	LSRQ,6,E(10),E(21)
+	am	LSRQ,6,E(11),E(22)
+	am	LSRQ,6,E(12),E(23)
+	ami	PAND,0xf8,E(21),E(21)
+	ami	PAND,0xfc,E(22),E(22)
+	ami	PAND,0xf8,E(23),E(23)
+	ami	PADDW,8,E(21),E(21)
+	ami	PADDW,4,E(22),E(22)
+	ami	PADDW,8,E(23),E(23)
+	.else
+	am	PAND,E(5),E(10),E(21)
+	am	LSRQ,6,E(11),E(22)
+	am	LSRQ,7,E(12),E(23)
+	.endif
+	.if	\on
+	am	PADDW,E(13),E(10),E(10)
+	.endif
+	.if	\mode != M_MULTIPLY
+	am	PAND,E(7),E(22),E(22)
+	am	PAND,E(8),E(23),E(23)
+	.endif
+	.if	\on
+	am	PADDW,E(14),E(11),E(11)
+	.endif
+	.if	\mode != M_MULTIPLY
+	am	POR,E(23),E(21),E(21)
+	.endif
+	.if	\on
+	step3	\mode
+	.endif
+	.endm
+/* A run with shade, d1 blocks: d2 of them at a time. Most colours change so slowly that they are the same, as numbers of 5 or 6 bits, for many
+   blocks: from the first pixel to the one behind the last, then between them, too. 3: all d2 are, 4: they may not be, 9: more of them */
+	.macro	chunks
+8:	move.l	%d1,%d2
+	move.l	60(%sp),%d3
+	beq	4f                              /* it changes too fast: all in one */
+	cmp.l	%d3,%d1
+	bcc	2f
+	btst	#3,%d3                          /* 8, or no limit: no change along the row at all */
+	beq	3f
+	bra	4f
+2:	move.l	%d3,%d2
+	amd	PADDW,7,64,E(10),E(17)
+	amd	PADDW,7,72,E(11),E(18)
+	amd	PADDW,7,80,E(12),E(19)
+	am	PEOR,E(17),E(10),E(17)
+	am	PEOR,E(18),E(11),E(18)
+	am	PEOR,E(19),E(12),E(19)
+	am	POR,E(17),E(18),E(17)
+	ami	PAND,0xfc00,E(19),E(19)
+	ami	PAND,0xfc00,E(17),E(17)
+	am	POR,E(17),E(19),E(17)
+	vperm	0x0101,0x0101,E(17),E(17),3
+	tst.w	%d3
+	bne	4f
+3:
+	.endm
+	.macro	jump                            /* the colour d2 blocks on, behind 3 */
+	amd	PADDW,7,64,E(10),E(10)
+	amd	PADDW,7,72,E(11),E(11)
+	amd	PADDW,7,80,E(12),E(12)
+	.endm
+	.macro	hue_from step,i                 /* where it starts, from the Rows at a3; to the table at sp */
+	move.l	44+4*\i(%a3),%d5
 	splat	5,E(17)
 	lsl.l	#2,%d5
 	am	PMULL,E(18),E(17),E(17)
 	splat	5,\step
 	muls.l	%d3,%d5
-	add.l	32+4*\i(%a4),%d5
+	add.l	32+4*\i(%a3),%d5
 	splat	5,E(19)
 	am	PADDW,E(17),E(19),E(19)
-	amd	STORE,3,8*\i,E(19),0
-	move.l	56+4*\i(%a4),%d5
+	amd	STORE,7,8*\i,E(19),0
+	move.l	56+4*\i(%a3),%d5
 	splat	5,E(19)
-	amd	STORE,3,24+8*\i,E(19),0
+	amd	STORE,7,24+8*\i,E(19),0
 	.endm
-	.macro	hue_row at,i
-	amd	LOAD,4,8*\i,0,\at
-	amd	PADDW,4,24+8*\i,\at,E(17)
-	amd	STORE,4,8*\i,E(17),0
+	.macro	hue_row i
+	amd	LOAD,7,8*\i,0,E(10+\i)
+	amd	PADDW,7,24+8*\i,E(10+\i),E(17)
+	amd	STORE,7,8*\i,E(17),0
 	.endm
-/* two pixels of 32 bits in \in, with the colour, into \out; how: the words of E16 that count */
-	.macro	mix32 in,out,how0,how1
-	vperm	0x8081,0x8283,\in,E(0),E(18)
-	vperm	0x8485,0x8687,\in,E(0),E(19)
-	vperm	\how0,\how0,E(16),E(16),E(20)
-	vperm	\how1,\how1,E(16),E(16),E(21)
-	am	PSUBW,E(18),E(11),E(22)
-	am	PMUL88,E(20),E(22),E(22)
-	am	PADDW,E(22),E(18),E(18)
-	am	PSUBW,E(19),E(11),E(22)
-	am	PMUL88,E(21),E(22),E(22)
-	am	PADDW,E(22),E(19),E(19)
-	am	PACKUSWB,\out,E(18),E(19)
+/* d1: blocks from a2 on up to the next mark. A long at any address costs as much as one at a multiple of 4 */
+	.macro	search
+	move.l	%a2,%a3
+1:	move.l	(%a3)+,%d5
+	beq	1b
+	bfffo	%d5{#0:#32},%d5
+	move.l	%a3,%d1
+	lsr.l	#3,%d5
+	sub.l	%a2,%d1
+	subq.l	#4,%d1
+	add.l	%d5,%d1
 	.endm
 
-	.macro	rows name,mode,deep,shade=0
+/* d3: not 0 if the block at a2 is marked, or the one behind it: a run of one block takes longer than a mark. Where the row ends counts only at a2 */
+	.macro	nextmark
+	move.w	(%a2),%d3
+	and.w	#0x301,%d3
+	.endm
+/* four pixels of a run with shade. store: the four before, while these are made */
+	.macro	ramp4 store
+	am	PAND,E(5),E(10),E(17)
+	am	LSRQ,6,E(11),E(18)
+	am	LSRQ,7,E(12),E(19)
+	am	PADDW,E(13),E(10),E(10)
+	.if	\store
+	amm	STORE,AP(0),E(23),0
+	.endif
+	am	PAND,E(7),E(18),E(18)
+	am	PAND,E(8),E(19),E(19)
+	am	PADDW,E(17),E(17),E(17)
+	am	PADDW,E(14),E(11),E(11)
+	am	POR,E(18),E(19),E(18)
+	am	PADDW,E(2),E(12),E(12)
+	am	POR,E(17),E(18),E(23)
+	.endm
+
+	.macro	rows name,mode,shade=0
 	.balignw 16,0x4e71
 \name:
-	movem.l	%d2-%d7/%a2-%a5,-(%sp)
-	move.l	44(%sp),%a4
-	movem.l	(%a4),%a0-%a2                   /* the first row, from its left end */
-	movem.l	12(%a4),%d3/%d4/%d7
-	move.l	24(%a4),%d0
-	move.l	28(%a4),%d1
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	move.l	48(%sp),%a3
+	movem.l	(%a3),%a0-%a2                   /* the first row, from its left end */
+	movem.l	12(%a3),%d3/%d4/%d7
+	move.l	24(%a3),%d0
+	move.l	28(%a3),%d1
+	lea	(%a2,%d4.l),%a5
+	lea	(%a0,%d3.l*8),%a0
+	lea	(%a1,%d3.l*8),%a1
+	add.l	%d3,%a2
+	sub.l	%d3,%d4
+	move.w	#MARKS,%a4
+	sub.l	%d4,%a4
+	lsl.l	#3,%d4
+	move.w	#CELLS,%a6
+	sub.l	%d4,%a6
 	amw	0,E(0)
 	amw	256,E(1)
 	amw	4,E(3)
 	amw	0x1f8,E(4)
-	amw	32,E(5)
-	splat	1,E(2)
-	.if	\deep
-	vperm	0x4567,0x4567,0,0,E(14)
-	vperm	0x8485,0x8687,E(14),E(0),E(11)
-	.else
-	splat	0,E(14)
-	amw	0x1f00,E(6)
+	amw	0x7c00,E(5)
+	amw	0x7c1f,E(6)
 	amw	0x7e0,E(7)
 	amw	31,E(8)
-	amw	8,E(9)
-	ami	PMUL88,32,E(14),E(11)
-	am	PAND,E(7),E(14),E(12)
-	am	PAND,E(8),E(14),E(13)
-	am	PAND,E(6),E(11),E(11)
-	.if	\mode == M_MULTIPLY            /* see hue */
-	ami	PADDW,0x100,E(11),E(11)
-	ami	PADDW,0x20,E(12),E(12)
-	ami	PADDW,1,E(13),E(13)
-	am	PMUL88,E(9),E(11),E(11)
-	ami	PMUL88,32,E(12),E(12)
-	am	PMULL,E(9),E(13),E(13)
-	.endif
-	.endif
+	amw	1,ONE
 	.if	\shade
-	lea	-48(%sp),%sp
-	move.l	%sp,%a3
+	lea	-88(%sp),%sp                    /* 0: red, green, blue; 24: a row adds; 48: STEP3; 56: rows; 60: see chunks; 64: 8 steps */
+	move.l	%d7,56(%sp)
 	.short	0xfe3c+(E(18)&16)*4, (E(18)&15)*256+LOAD, 0, 1, 2, 3
-	hue_from	E(1),0
-	hue_from	E(10),1
-	hue_from	E(14),2
-	move.l	%a3,%a4
+	hue_from	E(13),0
+	hue_from	E(14),1
+	hue_from	E(2),2
+	amd	STORE,7,48,E(2),0
+	.if	\mode == M_MULTIPLY
+	moveq	#8,%d6
+	.else
+	am	LSRQ,ONE,E(13),E(13)            /* four times something: half of it is no less exact */
+	moveq	#5,%d6
+	moveq	#11,%d7
 	.endif
-	lea	(%a2,%d4.l),%a5
-	lea	(%a0,%d3.l*8),%a0
-	.if	\deep
-	lea	(%a0,%d3.l*8),%a0
+	ami	PMULL,8,E(13),E(17)
+	ami	PMULL,8,E(14),E(18)
+	ami	PMULL,8,E(2),E(19)
+	amd	STORE,7,64,E(17),0
+	amd	STORE,7,72,E(18),0
+	amd	STORE,7,80,E(19),0
+	moveq	#0,%d5                          /* the fastest change */
+	.irp	at,44,48,52
+	move.l	\at(%a3),%d3
+	bpl	1f
+	neg.l	%d3
+1:	or.l	%d3,%d5
+	.endr
+	moveq	#8,%d3
+	cmp.l	#63,%d5
+	bls	1f
+	moveq	#0,%d3
+1:	tst.l	%d5
+	bne	1f
+	move.l	#0x7ffffff0,%d3
+1:	move.l	%d3,60(%sp)
+	.else
+	splat	0,E(14)
+	am	LSRQ,ONE,E(14),E(10)
+	am	PAND,E(8),E(14),E(12)
+	am	PAND,E(7),E(14),E(11)
+	am	PAND,E(5),E(10),E(10)
+	.if	\mode == M_MULTIPLY            /* see hue */
+	moveq	#7,%d5
+	am	LSRQ,5,E(10),E(10)
+	moveq	#3,%d5
+	am	LSRQ,5,E(11),E(11)
+	am	LSLQ,5,E(12),E(12)
+	ami	PADDW,8,E(10),E(10)
+	ami	PADDW,4,E(11),E(11)
+	ami	PADDW,8,E(12),E(12)
+	.else
+	am	POR,E(12),E(10),E(10)
 	.endif
-	lea	(%a1,%d3.l*8),%a1
-	add.l	%d3,%a2
+	.endif
+	.if	\mode != M_OPAQUE
+	splat	1,E(2)
+	.endif
+	moveq	#16,%d0
+	moveq	#48,%d4
 .Lrow\@:
-	movem.l	%a0-%a2,-(%sp)
-	st	(%a5)
+	move.b	#2,(%a5)
 	.if	\shade
-	hue_row	E(3),0
-	hue_row	E(4),1
-	hue_row	E(5),2
+	hue_row	0
+	hue_row	1
+	hue_row	2
+	.if	\mode != M_MULTIPLY
+	am	LSRQ,ONE,E(10),E(10)
 	.endif
-	amw	0,E(15)
+	.endif
+	am	POR,E(0),E(0),E(15)
+	nextmark
 	moveq	#0,%d2
-	tst.b	(%a2)
-	bne	.Lmarked\@
-	/* a run, up to the next mark: a3 */
-.Lrun\@:
-	move.l	%a2,%d3
-	moveq	#3,%d4
-	and.l	%d3,%d4
-	move.l	%a2,%a3
-	sub.l	%d4,%a3
-	lsl.l	#3,%d4
-	move.l	(%a3)+,%d5
-	lsl.l	%d4,%d5
-	lsr.l	%d4,%d5
-	bne	2f
-1:	move.l	(%a3)+,%d5
-	beq	1b
-2:	bfffo	%d5{#0:#32},%d5
-	lsr.l	#3,%d5
-	move.l	%a3,%d1
-	sub.l	%a2,%d1
-	subq.l	#4,%d1
-	add.l	%d5,%d1                         /* its blocks */
-	move.l	%d1,%d5
+	or.w	%d2,%d3
+	bne	.Lcheck\@
+	search
+.Lgap\@:                                        /* nothing there */
+	lea	(%a0,%d1.l*8),%a0
+	lea	(%a1,%d1.l*8),%a1
 	add.l	%d1,%a2
-	lsl.l	#3,%d5
-	add.l	%d5,%a1
-	tst.w	%d2
-	bne	3f
-	add.l	%d5,%a0                         /* nothing there */
-	.if	\deep
-	add.l	%d5,%a0
-	.endif
 	.if	\shade
-	splat	1,E(17)
-	am	PMULL,E(17),E(1),E(18)
-	am	PMULL,E(17),E(10),E(19)
-	am	PMULL,E(17),E(14),E(20)
-	three	PADDW,E(18),1,E(3),1,E(3)
-	.endif
 	cmp.l	%a2,%a5
-	bne	.Lmarked\@
-	bra	.Lrowend\@
-3:
-	.if	\mode == M_OPAQUE
-	cmp.w	#256,%d2
-	bne	5f
-	.if	\shade
-	amw	32,E(21)
-	amw	0xf800,E(22)
-	.endif
-4:                                              /* all of it */
-	.if	\shade
-	am	PMUL88,E(9),E(4),E(18)          /* what is made goes in where it is ready: see three */
-	am	PMULH,E(21),E(5),E(19)
-	am	PAND,E(22),E(3),E(20)
-	am	PADDW,E(1),E(3),E(3)
-	am	PAND,E(7),E(18),E(18)
-	am	PAND,E(8),E(19),E(19)
-	am	PADDW,E(10),E(4),E(4)
-	am	POR,E(20),E(18),E(18)
-	am	PADDW,E(14),E(5),E(5)
-	am	POR,E(19),E(18),E(23)
-	amm	STORE,AP(0),E(23),0
-	.else
-	amm	STORE,AP(0),E(14),0
-	.endif
-	subq.l	#1,%d1
-	.if	\deep
-	amm	STORE,AP(0),E(14),0
-	.endif
-	bne	4b
-	cmp.l	%a2,%a5
-	bne	.Lmarked\@
-	bra	.Lrowend\@
-5:
-	.endif
-	.if	\shade && \mode == M_MULTIPLY
-	cmp.w	#256,%d2
-	bne	6f
-9:	hue	\mode                          /* all of it */
-	amm	LOAD,AI(0),0,E(17)
-	ami	PMUL88,32,E(17),E(18)
-	am	PAND,E(17),E(7),E(19)
-	am	PAND,E(17),E(8),E(20)
-	am	PAND,E(18),E(6),E(18)
-	am	PMUL88,E(12),E(19),E(19)
-	am	PMUL88,E(13),E(20),E(20)
-	am	PMUL88,E(11),E(18),E(18)
-	am	PAND,E(7),E(19),E(19)
-	am	PAND,E(8),E(20),E(20)
-	am	PAND,E(6),E(18),E(18)
-	am	POR,E(19),E(20),E(20)
-	am	PMULL,E(9),E(18),E(18)
-	am	POR,E(18),E(20),E(23)
-	amm	STORE,AP(0),E(23),0
-	subq.l	#1,%d1
-	bne	9b
-	bra	8f
-	.endif
-	.if	\deep                           /* a part of it: what became of the last pixels is kept */
-	add.l	%d1,%d1
-	.endif
-6:	movem.l	(%a0),%d3-%d4
-	.if	\shade
-	hue	\mode
-	.endif
-	amm	LOAD,AI(0),0,E(17)
-	.if	\deep
-	mix32	E(17),E(23),0x0101,0x0101
-	.else
-	with	PMUL88,32,E(5),E(17),E(18),\shade           /* red goes down 3, to have room */
-	am	PAND,E(17),E(7),E(19)
-	am	PAND,E(17),E(8),E(20)
-	am	PAND,E(18),E(6),E(18)
-	first	\mode,1
-	first	\mode,2
-	first	\mode,0
-	last	\mode
-	.endif
-7:	amm	STORE,AP(0),E(23),0
-	subq.l	#1,%d1
-	beq	8f
-	.if	\shade
-	bra	6b
-	.endif
-	cmp.l	(%a0),%d3
-	bne	6b
-	cmp.l	4(%a0),%d4
-	beq	7b
-	bra	6b
-8:	cmp.l	%a2,%a5
 	beq	.Lrowend\@
-	/* a marked block */
-.Lmarked\@:
-	clr.b	(%a2)+
-	amm	LOAD,AI(1),0,E(16)              /* each cell and all before it */
-	.if	\deep
-	vperm	0x8901,0x2345,E(16),E(0),E(17)
-	am	PADDW,E(17),E(16),E(16)
-	vperm	0x89ab,0x0123,E(16),E(0),E(17)
-	am	PADDW,E(15),E(16),E(16)
-	amm	STORE,AP(1),E(0),0
-	am	PADDW,E(17),E(16),E(16)
-	amm	LOAD,AP(0),0,E(23)
-	vperm	0x6767,0x6767,E(16),E(16),E(15)
-	cover	\mode,1,0
-	mix32	E(23),E(23),0x0101,0x2323
-	amm	LOAD,AI(0),0,E(17)
-	amm	STORE,0x20,E(23),0              /* -(a0) */
-	mix32	E(17),E(23),0x4545,0x6767
-	addq.l	#8,%a0
+	splat	1,E(17)
+	am	PMULL,E(17),E(13),E(18)
+	am	PMULL,E(17),E(14),E(19)
+	am	PADDW,E(18),E(10),E(10)
+	.if	\mode == M_OPAQUE
+	am	PMULL,E(17),E(2),E(20)
 	.else
+	amd	PMULL,7,48,E(17),E(20)
+	.endif
+	am	PADDW,E(19),E(11),E(11)
+	am	PADDW,E(20),E(12),E(12)
+	bra	.Lmarked\@
+	.endif
+.Lcheck\@:
+	cmp.l	%a2,%a5
+	beq	.Lrowend\@
+.Lmarked\@:                                     /* a block with a mark: each cell and all before it */
+	amm	PADDW,AI(1),E(15),E(16)
+	clr.b	(%a2)+
 	.if	\shade
 	hue	\mode
 	.endif
-	amm	LOAD,AI(0),0,E(17)
-	vperm	0x8901,0x2345,E(16),E(0),E(22)
-	with	PMUL88,32,E(5),E(17),E(18),\shade
-	am	PADDW,E(22),E(16),E(16)
-	am	PAND,E(17),E(7),E(19)
-	am	PAND,E(17),E(8),E(20)
-	vperm	0x89ab,0x0123,E(16),E(0),E(22)
-	am	PAND,E(18),E(6),E(18)
-	am	PADDW,E(15),E(16),E(16)
-	amm	STORE,AP(1),E(0),0
-	am	PADDW,E(22),E(16),E(16)
-	first	\mode,1
+	am	LSRQ,BY16,E(16),E(17)
+	amm	LOAD,AI(0),0,E(18)
+	am	PADDW,E(17),E(16),E(16)
+	am	LSRQ,ONE,E(18),E(19)
+	am	LSRQ,BY32,E(16),E(17)
+	am	PAND,E(8),E(18),E(20)
+	am	PADDW,E(17),E(16),E(16)
+	am	PAND,E(5),E(19),E(19)
+	am	PAND,E(7),E(18),E(18)
+	am	LSLQ,BY48,E(16),E(15)
 	am	PSUBW,E(16),E(0),E(17)
-	vperm	0x6767,0x6767,E(16),E(16),E(15)
+	am	POR,E(20),E(19),E(19)
 	am	PMAXSW,E(16),E(17),E(16)
-	first	\mode,2
-	with	PMINSW,256,E(1),E(16),E(16),\shade
-	first	\mode,0
+	first	\mode,0,(E(10)+11*\shade)
+	am	PMINSW,E(1),E(16),E(16)
+	first	\mode,1,(E(10)+11*\shade)
 	.if	\mode != M_OPAQUE
 	am	PMUL88,E(2),E(16),E(16)
 	.endif
-	with	PADDW,4,E(3),E(16),E(16),\shade
-	with	PAND,0x1f8,E(4),E(16),E(16),\shade
-	last	\mode
-	.endif
+	four	\mode,\shade
+	amm	STORE,AP(1),E(0),0
+	am	PAND,E(4),E(16),E(16)
+	last	\mode,(E(10)+11*\shade)
+	nextmark
+	or.w	(%a1),%d3                       /* the edge went on into the next one */
 	amm	STORE,AP(0),E(23),0
-	cmp.l	%a2,%a5
-	beq	.Lrowend\@
-	tst.b	(%a2)
-	bne	.Lmarked\@
-	tst.w	(%a1)                           /* the edge went on into the next one */
-	bne	.Lmarked\@
-	am	POR,E(15),E(15),E(16)           /* how much the run that begins here is covered */
-	cover	\mode,\deep,\shade
-	am	POR,E(16),E(16),2
-	bra	.Lrun\@
+	bne	.Lcheck\@
+	vperm	0x0101,0x0101,E(15),E(15),2     /* a run begins */
+	search
+	addq.w	#3,%d2                          /* covered less than 4 / 256 is nothing */
+	cmp.w	#6,%d2
+	bls	.Lgap\@
+	.if	\mode == M_OPAQUE
+	add.w	#248,%d2
+	cmp.w	#502,%d2
+	bls	5f
+	lea	(%a1,%d1.l*8),%a1
+	add.l	%d1,%a2
+                                                /* all of it */
+	.if	\shade
+	chunks
+	sub.l	%d2,%d1
+	hue	\mode,0
+	am	PAND,E(5),E(21),E(23)
+	am	PADDW,E(21),E(22),E(22)
+	am	PADDW,E(23),E(22),E(23)
+1:	amm	STORE,AP(0),E(23),0
+	subq.l	#1,%d2
+	bne	1b
+	jump
+	tst.l	%d1
+	bne	8b
+	bra	.Lcheck\@
+4:	sub.l	%d2,%d1
+	ramp4	0
+	subq.l	#1,%d2
+	beq	2f
+1:	ramp4	1
+	subq.l	#1,%d2
+	bne	1b
+2:	amm	STORE,AP(0),E(23),0
+	tst.l	%d1
+	bne	8b
+	bra	.Lcheck\@
+	.else
+4:	amm	STORE,AP(0),E(14),0
+	subq.l	#1,%d1
+	bne	4b
+	bra	.Lcheck\@
+	.endif
+5:
+	.endif
+	lea	(%a1,%d1.l*8),%a1
+	add.l	%d1,%a2
+	vperm	0x0101,0x0101,E(15),E(15),E(16)
+	am	PSUBW,E(16),E(0),E(17)
+	am	PMAXSW,E(16),E(17),E(16)
+	am	PMINSW,E(1),E(16),E(16)
+	.if	\mode != M_OPAQUE
+	am	PMUL88,E(2),E(16),E(16)
+	.endif
+	four	\mode,\shade
+	am	PAND,E(4),E(16),E(16)
+	.if	\shade
+	.if	\mode == M_OPAQUE
+	move.l	%d1,%d2                         /* seldom */
+	moveq	#0,%d1
+	.else
+	chunks
+	sub.l	%d2,%d1
+6:	movem.l	(%a0),%d3/%d5                   /* what became of the last pixels is kept */
+	hue	\mode,0
+	paint	\mode,\shade
+7:	amm	STORE,AP(0),E(23),0
+	subq.l	#1,%d2
+	beq	5f
+	cmp.l	(%a0),%d3
+	bne	6b
+	cmp.l	4(%a0),%d5
+	beq	7b
+	bra	6b
+5:	jump
+	tst.l	%d1
+	bne	8b
+	bra	.Lcheck\@
+4:	sub.l	%d2,%d1
+	.endif
+5:	hue	\mode
+	paint	\mode,\shade
+	amm	STORE,AP(0),E(23),0
+	subq.l	#1,%d2
+	bne	5b
+	.if	\mode != M_OPAQUE
+	tst.l	%d1
+	bne	8b
+	.endif
+	bra	.Lcheck\@
+	.else
+6:	movem.l	(%a0),%d3/%d5                   /* what became of the last pixels is kept */
+	paint	\mode,\shade
+7:	amm	STORE,AP(0),E(23),0
+	subq.l	#1,%d1
+	beq	.Lcheck\@
+	cmp.l	(%a0),%d3
+	bne	6b
+	cmp.l	4(%a0),%d5
+	beq	7b
+	bra	6b
+	.endif
 .Lrowend\@:
 	clr.b	(%a5)
-	movem.l	(%sp)+,%a0-%a2
-	.if	\deep
-	lea	2560(%a0),%a0
-	.else
-	lea	1280(%a0),%a0
-	.endif
-	lea	CELLS(%a1),%a1
-	lea	MARKS(%a2),%a2
+	add.l	%a4,%a2
 	lea	MARKS(%a5),%a5
+	lea	1280-CELLS(%a0,%a6.l),%a0
+	add.l	%a6,%a1
+	.if	\shade
+	subq.l	#1,56(%sp)
+	bne	.Lrow\@
+	lea	88(%sp),%sp
+	.else
 	subq.l	#1,%d7
 	bne	.Lrow\@
-	.if	\shade
-	lea	48(%sp),%sp
 	.endif
-	movem.l	(%sp)+,%d2-%d7/%a2-%a5
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
 	.endm
 
-	rows	am_opaque,M_OPAQUE,0
-	rows	am_alpha,M_ALPHA,0
-	rows	am_add,M_ADD,0
-	rows	am_sub,M_SUB,0
-	rows	am_invert,M_INVERT,0
-	rows	am_multiply,M_MULTIPLY,0
-	rows	am_opaque32,M_OPAQUE,1
-	rows	am_alpha32,M_ALPHA,1
-	rows	am_r_opaque,M_OPAQUE,0,1
-	rows	am_r_alpha,M_ALPHA,0,1
-	rows	am_r_add,M_ADD,0,1
-	rows	am_r_sub,M_SUB,0,1
-	rows	am_r_invert,M_INVERT,0,1
-	rows	am_r_multiply,M_MULTIPLY,0,1
-
-	/* (u32 *out, const u32 *in, int n): n pairs of 32-bit pixels to RGB565, 4 pairs at a time */
-	.balignw 16,0x4e71
-am_to_565:
-	movem.l	4(%sp),%a0-%a1
-	move.l	12(%sp),%d0
-	lsr.l	#2,%d0
-1:	amm	LOAD,AP(1),0,E(0)
-	amm	LOAD,AP(1),0,E(1)
-	amm	LOAD,AP(1),0,E(2)
-	amm	LOAD,AP(1),0,E(3)
-	am	PACK3216,E(0),E(0),E(1)
-	am	PACK3216,E(2),E(2),E(3)
-	amm	STORE,AP(0),E(0),0
-	amm	STORE,AP(0),E(2),0
-	subq.l	#1,%d0
-	bne	1b
-	rts
+	rows	am_opaque,M_OPAQUE
+	rows	am_alpha,M_ALPHA
+	rows	am_add,M_ADD
+	rows	am_sub,M_SUB
+	rows	am_invert,M_INVERT
+	rows	am_multiply,M_MULTIPLY
+	rows	am_r_opaque,M_OPAQUE,1
+	rows	am_r_alpha,M_ALPHA,1
+	rows	am_r_add,M_ADD,1
+	rows	am_r_sub,M_SUB,1
+	rows	am_r_invert,M_INVERT,1
+	rows	am_r_multiply,M_MULTIPLY,1
 
 	/* (void *at, u32 pixels, int n): n * 32 bytes */
 	.balignw 16,0x4e71
