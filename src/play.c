@@ -116,7 +116,7 @@ static void put(const Corner *c)
 {
 	const f32 w = 1 / c->w;
 	Pt *const to = draw_room(++cut_n);
-	if (to) { to[cut_n - 1].x = (int)(c->x * w); to[cut_n - 1].y = (int)(c->y * w); } else cut_n--;
+	if (to) { to[cut_n - 1].x = cut_off(c->x * w); to[cut_n - 1].y = cut_off(c->y * w); } else cut_n--;
 }
 static void feed(int planes, int i, const Corner *c)            /* through planes i and up */
 {
@@ -374,7 +374,7 @@ static void triangles(const DatMesh *me, const View *v, const f32 *grow, f32 par
 		corner(c + i, m, x, y);
 		c[i].d[0] = g <= 0 ? -.1f - u : g >= 1 ? 1.1f - u : (g - u) * gz * 64;
 		c[i].d[1] = at - gy + gy * limit((g - u) * gw, -.1f, 1.1f);
-		if (!v->cut) { const f32 w = 1 / c[i].w; at_[i].x = (int)(c[i].x * w); at_[i].y = (int)(c[i].y * w); }
+		if (!v->cut) { const f32 w = 1 / c[i].w; at_[i].x = cut_off(c[i].x * w); at_[i].y = cut_off(c[i].y * w); }
 	}
 	for (n = F16(t->ntri); n; n--, p += 3) {
 		int j[3], in = 0, out = 0;
@@ -427,7 +427,7 @@ static void colour(f32 *c, const DatMesh *me, const State *s)
 	high = v[2] <= .5f ? v[2] * (1 + v[1]) : v[2] + v[1] - v[2] * v[1]; low = 2 * v[2] - high;
 	c[0] = hue(low, high, v[0] + 1 / 3.f); c[1] = hue(low, high, v[0]); c[2] = hue(low, high, v[0] - 1 / 3.f); c[3] = v[3];
 }
-static u32 to_565(const f32 *c) { return (int)(c[0] * 31 + .5f) << 11 | (int)(c[1] * 63 + .5f) << 5 | (int)(c[2] * 31 + .5f); }
+static u32 to_565(const f32 *c) { return cut_off(c[0] * 31 + .5f) << 11 | cut_off(c[1] * 63 + .5f) << 5 | cut_off(c[2] * 31 + .5f); }
 
 /* a ramp, limited to 0..1, at a mesh point */
 static f32 slope(const f32 *p)          /* one of them is denormal in the file: looked at as a whole number */
@@ -473,7 +473,7 @@ static void shape(int mode, int flags, const f32 *c, const f32 *plane, const Dat
 {
 	const int before = draw_npoint, rows = draw_rows;
 	int k;
-	const int alpha = (int)(c[3] * 256 + .5f), i = draw_shape(mode == ALPHA && alpha > 254 ? OPAQUE : mode, flags, to_565(c), alpha);
+	const int alpha = cut_off(c[3] * 256 + .5f), i = draw_shape(mode == ALPHA && alpha > 254 ? OPAQUE : mode, flags, to_565(c), alpha);
 	if (i < 0) return;
 	drawn[i].rec = rec; drawn[i].mesh = plane ? 0 : me; drawn[i].lod = l;
 	ndrawn = i + 1;

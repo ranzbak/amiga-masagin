@@ -789,7 +789,10 @@ move_whole:
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
 
-	/* half of a point: fp4 and fp0 x and y before the division, fp6 1 / w, d3 w, that is under way while whole numbers are done for the last one */
+	/* half of a point: fp4 and fp0 x and y before the division, fp6 1 / w, 4(sp) w; the division is
+	   under way while whole numbers are done for the last one. fmove.l to a data register takes 28 clocks, so whole numbers are added to
+	   MAGIC, 3 << 22, and are the low bits of what is in memory then */
+	.equ	MAGIC,0x4b400000
 	.macro	begin_
 	fmove.w	(%a1)+,%fp0
 	fmove.w	(%a1)+,%fp1
@@ -810,21 +813,24 @@ move_whole:
 	fsadd.s	32(%a6),%fp2
 	fsadd.s	8(%a6),%fp4
 	fsadd.s	20(%a6),%fp0
+	fmove.s	%fp2,4(%sp)
 	fsdiv.x	%fp2,%fp6
-	fmove.s	%fp2,%d3
 	.endm
 	.globl	move_tilted
 	.balignw 16,0x4e71
 move_tilted:
 	movem.l	%d2-%d7/%a2-%a6,-(%sp)
-	fmovem.x %fp2-%fp6,-(%sp)               /* 60 */
-	move.l	108(%sp),%a0
-	move.l	112(%sp),%a1
-	move.l	116(%sp),%d0
-	move.l	120(%sp),%a6
-	move.l	124(%sp),%a2
+	fmovem.x %fp2-%fp7,-(%sp)               /* 72 */
+	lea	-12(%sp),%sp                    /* 0: the end, 4 and 8: numbers on their way */
+	move.l	132(%sp),%a0
+	move.l	136(%sp),%a1
+	move.l	140(%sp),%d0
+	move.l	144(%sp),%a6
+	move.l	148(%sp),%a2
 	lea	(%a0,%d0.l*8),%a3
-	move.l	%a3,-(%sp)
+	move.l	%a3,(%sp)
+	move.l	#MAGIC,4(%sp)
+	fsmove.s 4(%sp),%fp7
 	movem.l	(%a2),%a2-%a5
 	moveq	#0,%d6
 	moveq	#0,%d7
@@ -834,14 +840,20 @@ move_tilted:
 	begin_
 	enlarge	%d2,%d0,.Lout
 .Lfirst:
-	cmp.l	#0x3e800000,%d3                 /* DAT_NEAR */
+	cmp.l	#0x3e800000,4(%sp)                 /* DAT_NEAR */
 	ble	.Lnear
 	fsmul.x	%fp6,%fp4
 	fsmul.x	%fp6,%fp0
 	fintrz.x %fp4,%fp4
 	fintrz.x %fp0,%fp0
-	fmove.l	%fp4,%d2
-	fmove.l	%fp0,%d0
+	fsadd.x	%fp7,%fp4
+	fsadd.x	%fp7,%fp0
+	fmove.s	%fp4,4(%sp)
+	fmove.s	%fp0,8(%sp)
+	move.l	4(%sp),%d2
+	move.l	8(%sp),%d0
+	sub.l	#MAGIC,%d2
+	sub.l	#MAGIC,%d0
 	move.l	%d2,(%a0)+
 	move.l	%d0,(%a0)+
 	cmp.l	(%sp),%a0
@@ -849,15 +861,15 @@ move_tilted:
 	enlarge	%d2,%d0,.Lout
 	bra	.Lnear
 .Lout:	subq.l	#8,%a0
-.Lnear:	addq.l	#4,%sp
-	move.l	%a0,%d0
-	move.l	108(%sp),%a0
+.Lnear:	move.l	%a0,%d0
+	move.l	132(%sp),%a0
 	sub.l	%a0,%d0
 	close
-	move.l	124(%sp),%a0
+	move.l	148(%sp),%a0
+	lea	12(%sp),%sp
 	lsr.l	#3,%d0
 	move.l	%d7,16(%a0)
 	movem.l	%a2-%a5,(%a0)
-	fmovem.x (%sp)+,%fp2-%fp6
+	fmovem.x (%sp)+,%fp2-%fp7
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts

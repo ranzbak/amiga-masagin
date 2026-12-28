@@ -5,6 +5,16 @@ typedef short s16;
 typedef unsigned short u16;
 typedef u32 __attribute__((may_alias)) any32;
 #define BITS(f) (*(const any32 *)&(f))          /* a float looked at as a whole number: a comparison takes 1 clock then, not 11 */
+/* (int)x where x is below 4 million: a number in a register of the FPU takes 28 clocks into one of the CPU, by way of memory 8 */
+INLINE int cut_off(float x) {
+#ifdef HOST
+	return (int)x;
+#else
+	__asm__("fintrz.x %0,%0" : "+f"(x));    /* GCC calls truncf() */
+	const float y = x + 12582912;
+	return (int)(BITS(y) - 0x4b400000);
+#endif
+}
 typedef struct { int x, y; } Pt;                /* a pixel is PIX; within +- GUARD */
 
 enum { MAXW = 640, MAXH = 360, LPIX = 5, PIX = 1 << LPIX, GUARD = 128000,
