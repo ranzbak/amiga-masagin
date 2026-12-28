@@ -64,3 +64,27 @@ Both memory lines were taken with the OS on and no sound, so they differ in the 
 11.1 pictures a second / 68.7 / 20.9 (before 10.4 / 73.6 / 22.1); mysticdub 11.3 / 67.2 / 20.8, stallingangle (its first 1.5 s) 10.0 / 77.7 / 21.5. 64 bytes not in the cache: 1259 and 1241 ns to read, 1853 to write.
 Plain writes 37.5 MB/s. "The sound takes 0.0 %" is **not to be trusted**: the writes to the card alone need 5 % (`TocTest`), and the time without sound was taken while the Shell printed the results. The copy of the same
 pictures, 5 % shorter, fits a sound of about 7 % (estimate). The program after this one measures it before it prints, three times, and shows the ticks.
+
+## The whole demo, program 8c19dc5 (118552 bytes, `masagin.dat` MSG2), budget 2.2 M, RTG 640x360, Toccata Fast 16 bit stereo++, second patch of toccata.library, p8a
+
+**19.0** pictures a second / 35.3 / 16.7, page flip 0.6 (run 2 above, same screen and sound: 14.3 / 50.5 / 18.8). Between them: cheaper growing shapes (M01, M02), less blur (M04), the library (M15).
+"The sound takes 0.0 %" again, not explained. No shape left out for want of room. Plain writes 36.7 MB/s; 64 bytes not in the cache 1308 and 1215 ns to read, 1961 to write.
+
+| scene | |
+|---|---|
+| flutepart | 23.6 / 26.8 / 14.9 |
+| bellydub | 22.0 / 29.8 / 15.0 |
+| mysticdub | 8.6 / 94.0 / 21.6 |
+| stallingangle | 24.4 / 21.6 / 18.8 |
+| sidrevival | 12.7 / 58.8 / 19.2 |
+| betterland | 21.4 / 29.7 / 16.3 |
+| sugarfairy | 14.9 / 49.7 / 16.5 |
+| itsallright | 33.3 / 12.1 / 17.3 |
+| eternalhappiness | 13.8 / 53.8 / 17.9 |
+| turbulences | 8.2 / 99.2 / 22.3 |
+| aurevoir | 15.7 / 44.6 / 18.5 |
+| readysteadygo | 17.1 / 40.7 / 17.2 |
+| evolution | 7.6 / 110.8 / 20.2 |
+| alienvisit | 15.1 / 48.6 / 16.9 |
+| showdown | 9.2 / 86.0 / 22.4 |
+| credits | 54.5 / 5.1 / 12.8 |
