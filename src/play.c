@@ -509,14 +509,18 @@ static f32 hue(f32 low, f32 high, f32 h)
 }
 static void colour(f32 *c, const DatMesh *me, const State *s)
 {
-	static f32 v[4];
+	static f32 v[4], last[4];
+	static u32 of_[11];                             /* what last is made of: two of three have the colour of the one before */
 	f32 high, low;
-	int i;
+	int i, same = 1;
+	for (i = 0; i < 11; i++) { const u32 x = i < 4 ? BITS(me->hsla[i]) : BITS(s->col[i - 4]); if (of_[i] != x) { of_[i] = x; same = 0; } }
+	if (same) { for (i = 0; i < 4; i++) c[i] = last[i]; return; }
 	for (i = 0; i < 4; i++) v[i] = FF(me->hsla[i]) * s->col[i];
 	for (i = 0; i < 3; i++) v[i] += FF(me->hsla[3]) * s->col[4 + i];
 	for (i = 1; i < 4; i++) v[i] = limit(v[i], 0, 1);
 	high = v[2] <= .5f ? v[2] * (1 + v[1]) : v[2] + v[1] - v[2] * v[1]; low = 2 * v[2] - high;
 	c[0] = hue(low, high, v[0] + 1 / 3.f); c[1] = hue(low, high, v[0]); c[2] = hue(low, high, v[0] - 1 / 3.f); c[3] = v[3];
+	for (i = 0; i < 4; i++) last[i] = c[i];
 }
 static u32 to_565(const f32 *c) { return cut_off(c[0] * 31 + .5f) << 11 | cut_off(c[1] * 63 + .5f) << 5 | cut_off(c[2] * 31 + .5f); }
 
@@ -590,7 +594,7 @@ static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, con
 	colour(c, me, s);
 	if (flags & V_ALPHA && c[3] <= 0) return;
 	if (!(flags & V_ALPHA) || mode >= INVERT) c[3] = 1;
-	l = level(me, &v);
+	l = F16(me->nlod) > 1 ? level(me, &v) : me->lod;
 	if (me->ramp) {
 		const DatRamp *const ramp = AT(DatRamp, F32(me->ramp));
 		const f32 w = F16(me->box[2]) - F16(me->box[0]), h = F16(me->box[3]) - F16(me->box[1]), x = F16(me->box[0]) + w * .5f, y = F16(me->box[1]) + h * .5f;      /* its middle */
