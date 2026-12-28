@@ -25,6 +25,15 @@ make datcheck                                                       # its pictur
 python3 -I tools/datcheck.py build/masagin.dat 100 370              # any other times
 python3 -I tools/datview.py build/masagin.dat 100 build/dat.ppm     # one picture; start or end instead of 100 for a card
 make datstat                                                        # what the file asks of the player, 1 minute
+make test                                                           # the Amiga's player and renderer on the PC, 1 minute
+make preview preview-aga                                            # build/masagin.mp4, build/masagin-aga.mp4: the demo with its song
+build/host build/masagin.dat 100 100.01 1 > build/ours.ppm          # one picture; src/host.c says what else it can do
+python3 -I tools/drawcheck.py build/masagin.dat 100 370             # any times against the reference, without and with blur
+python3 -I tools/counts.py build/masagin.dat                        # what the renderer has to do in each scene, and how fast that would be
+```
+`make test` compiles for the Amiga, too, with the compiler in the VS Code extension "Amiga C/C++" (`bartmanabyss.amiga-debug`):
+```sh
+code --install-extension bartmanabyss.amiga-debug
 ```
 `make build/rast` first if you call the scripts directly in a fresh checkout.
 
@@ -40,6 +49,8 @@ make datstat                                                        # what the f
 | `cards.py` | the text of the start and the end card |
 | `datview.py` | reads `masagin.dat` and nothing else, the way `src/data.h` says, and draws pictures from it |
 | `datcheck.py`, `datstat.py` | its pictures against the reference; its numbers for the player |
+| `test.sh`, `drawcheck.py` | the checks of `src/play.c` and `src/draw.c`; their pictures against the reference |
+| `counts.py` | what the renderer has to do in each scene, and what `docs/bench.md` makes of it in pictures a second |
 
 ## How the comparison works
 The number is the mean absolute difference per colour channel, 0 to 255, with both pictures reduced to 160x90.
@@ -195,3 +206,28 @@ jump is two records 0.26 ms apart, a flip a colour that changes at once.
 
 **Limits**: points lie on a 16-bit grid per mesh. In a few very fast zooms (60.5, 118 and 316 s) a grid step is 4 to 6 pixels
 for a moment, so that a corner can be up to about 3 off. Something that begins and ends again within 1/60 s is missed.
+
+# The player and the renderer (2026-12-28)
+
+`src/play.c` and `src/draw.c` on the PC against `datview.py`, mean absolute difference of the 640x360 pictures without blur:
+
+| | median | 3.0 or above | worst |
+|---|---|---|---|
+| the 96 times, 4 sample lines a row in every picture | 0.84 | 2 | 9.41 at 273.232 s |
+| the 96 times as the demo shows them (rule 2: fewer lines in pictures with many edges) | 0.84 | 7 | 19.02 at 273.232 s |
+| 225 other times, 4 lines | 0.82 | 10 | 9.30 at 270.5 s |
+
+- **266 to 280 s**, all differences above 4 with 4 lines: two fans of rays lie over each other almost exactly and both invert. The renderer
+  blends shape by shape and cannot know that two shapes cover the same part of a pixel. With exact coverage of each shape it would
+  still be 6.5 and 7.3 off at the two times. Datview's own picture, with 16 samples a pixel, is 4 off from one with 256.
+- **Rule 2** gives scene 10 one line a row: rays that are nearly level are dotted there (9.5 to 10). With two, 4.1 to 4.6.
+- The three others of the 225 are 3.0 to 3.1, at 75.2, 362.9 and 379.7 s: flat colours rounded to RGB565 make up much of it.
+- **The end card** is 3.2 off: its dark blue has no closer colour in RGB565.
+
+**Blur** against the reference's (`dump.py`), one time a scene: `make test` prints it into `build/t-pictures`. Where there is blur it is
+0.0 to 3.1 off, and without it up to 10.5. Where a picture is too slow for it (rule 3) that picture is sharp and the original's is not:
+the woven pattern of scene 12 shows it most (26.0 at 340 s), then scenes 10, 3 and 13.
+
+**What looks different** when enlarged: pieces of split gradients have hard edges (mostly scenes 2, 5, 7, 9, 13, 15), as each would show a seam
+otherwise; a blurred shape on top of another with the same outline lets a rim of the lower one through (the flags of scene 8); gradients show
+the steps of RGB565 in scenes 7 and 15, faintly.

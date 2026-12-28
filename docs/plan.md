@@ -532,6 +532,17 @@ extern int play_blur;                                /* most copies: 4, or 1 for
 (different anti-aliasing); (3) the two cards.
 **Stop.** The tests pass; `make preview` gives a film of the whole demo with the song; the README says how.
 
+**Result.** Done 2026-12-28, see `tools/README.md`: median 0.84; 2 of the 96 are above 3.0 with 4 sample lines a row, and rule 2 adds
+5 more; the README has the causes. What differs from this text, `src/draw.h` and `src/play.h` being the interface now:
+- Whole rings go to the renderer (`draw_room()`, `draw_ring()`), not edges; a point is 1/32 pixel; `play_init()` takes the size of the
+  file, to find one that is cut off.
+- Blur: each copy is transformed at its own moment, not in between two; copy j has every Nth sample line. Rule 3 works by an estimate of
+  the clocks, with and without copies: more than 15 pictures a second allow, and there are 2 copies or none. No blur for gradients.
+- The mask has 256 steps a pixel. It is applied to the cells before `resolve()`, so the pixel loops do not know of it.
+- Pieces of split gradients have hard edges, and opaque ones are 1/8 pixel wider, for the model has gaps there. Not where they add.
+- A shape whose alpha changes along it (scene 9) is drawn twice: what is there times 1 - alpha, then colour times alpha added.
+- Growing shapes: whole triangles are joined to rings, those at the end are cut. Soft ends are 4 copies with the end shifted.
+
 ### Phase 4: AMMX loops (side by side with phase 6)
 **Goal.** The pixel loops in AMMX, bit for bit equal to the C loops, measured on the simulated core.
 **Files.** `src/ammx.S`, `src/ammx.h`, `src/has_ammx.h` (copy of `A/demo-intrinic/src/has_ammx.h`),
