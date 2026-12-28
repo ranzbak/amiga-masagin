@@ -10,3 +10,4 @@ At least 1.8 M clocks a picture less in evolution by simulation. Paul looks at t
 ## Notes
 - The six gold stars around them (92 shapes, additive ramps) take 2.6 M more. The same way, or the half of the picture turned by 180 degrees (gem 4 is gem 1 read backwards), only after this one works.
 - The texture must stay small: the data cache is 16 KB, a miss 139 clocks for 32 pixels, and a turned texture is read across its rows.
+- 2026-12-28: in work, one agent, worktree `../masagin-m25`, branch `gems`. Trial on a branch; merged only after Paul has compared the pictures.

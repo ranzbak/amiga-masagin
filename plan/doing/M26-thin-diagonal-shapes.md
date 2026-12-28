@@ -6,3 +6,6 @@ or each band looks only from the first to the last cell that its edges touch, wh
 
 ## Acceptance
 Simulated: at least 0.6 M less at 370.75 s, and no picture slower.
+
+## Notes
+- 2026-12-28: in work, one agent, worktree `../masagin-m26`, branch `thin`. Turbulences (8.2 pictures a second on the board, 64 % of its cost in edge rows by the cost model) belongs to it: first find out where its clocks go.
