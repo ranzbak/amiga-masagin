@@ -91,7 +91,9 @@ edge rows and the boxes of its shapes; the constants are fitted to 55 measuremen
 fewer copies, or none: 268 of 946 pictures have some. The eight of them that were measured take 1.2 to 5.7 M clocks, 15.1 pictures a second or more. To look whether
 a shape moves costs 2,800 clocks and is in the budget; a copy 8,300 besides its points.
 That was for a budget of 5.5 M. On the board (2026-12-28, 14.3 pictures a second over the whole demo, before 11.3) drawing took 1.34 times as long as by these costs, the median
-of the scenes (0.94 to 1.88, most in bellydub), and the copy to the card 18.8 ms. So the budget is 4.0 M since.
+of the scenes (0.94 to 1.88, most in bellydub), and the copy to the card 18.8 ms. So the budget became 4.0 M.
+It is 2.2 M since a run of 88 to 178 s on the board with the budget of 5.5 M: 12.7 pictures a second with blur, 17.3 without (stallingangle 14.2 and 21.3,
+betterland 13.4 and 20.0). By the costs that stretch then has 16.1, 18 % of the demo's pictures have blur, and nine of ten of those come 20 times a second or more.
 
 `tools/counts.py` for every half second, by these costs; pictures a second, median / 10th percentile, with 1.8 M clocks for the copy at 640x360 and 22.2 clocks a pixel for
 AGA at 320x180, chip RAM taken to be as fast as other memory:
