@@ -39,3 +39,17 @@ All on 2026-12-28, core image p8a (AP68080 at 113.44 MHz), AMMX, by Paul, read f
 | betterland | 13.4 / 54.9 / 19.0 | 20.0 / 31.9 / 17.6 |
 
 Of mysticdub and sugarfairy less than a second is in it. No shape was left out for want of room in any run.
+
+## 88 to 98 s, program 67c1da8 (122812 bytes), budget 2.2 M, with blur, p8a
+
+| | AGA 320x180, Paula, OS off | RTG 640x360, Paula, OS on |
+|---|---|---|
+| pictures a second / drawing / copying | 16.0 / 38.0 / 24.5 | 13.7 / 55.9 / 16.4 |
+| the sound takes | 0.0 % | 0.0 % |
+| 64 bytes not in the cache, read, ns (two places) | 1309, 1220 | 1374, 1224 |
+| the same, written, copyback, ns | 1826 | 1859 |
+
+Both memory lines were taken with the OS on and no sound, so they differ in the display alone: 0 to 5 %.
+
+1,224 ns are 139 clocks at 113.44 MHz for a line of 64 bytes, 52 MB/s. The simulation of `docs/bench.md` (`ACK=10`) has 68 for the same loop; it is 28 + 4 x `ACK`, so the board is like
+`ACK=28` (simulated: 10, 20, 25, 30, 35 give 68, 108, 128, 148, 168). Writes are like `ACK=18`, a long word to the card (12.4 clocks) like 7 to 8: 15 clocks at `ACK=10`, 25 at 20.

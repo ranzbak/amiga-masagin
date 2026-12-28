@@ -1,6 +1,6 @@
 # M05 Find out why drawing takes a fifth to a third longer with RTG than with AGA
 
-**Waits for: Paul, board runs with the program of 67c1da8.**
+**Waits for: Paul, one board run: `Masagin STATS FROM 88 TIME 10`.**
 
 ## Goal
 Drawing takes 1.34 times the simulated time with RTG and Toccata, 1.04 times with AGA, Paula and the OS off (medians of the scenes). Causes that are possible: the Toccata and AHI; the OS; the DDR3, which holds both the screen of the card and the memory the demo runs from, about 400 MB/s for both together (Paul).
@@ -16,3 +16,7 @@ One cause named, from board figures. It decides between M14, M15 and M16.
 - 2026-12-28, from the HDMI session, by the RTL (not measured): the display reads 23 MB/s, the CPU goes first, and a read of the CPU waits 1 to 3 clocks longer on average, 25 to 30 at worst. With an AGA screen
   in front nothing is read. So the display should cost a few percent, not 30: the Toccata, AHI and the OS are more likely.
 - Note the core image with each run: p8a now, p9a may come today.
+- 2026-12-28, board (`docs/board.md`, 88 to 98 s): **the display is not it**, a cache miss takes 0 to 5 % longer with the RTG screen in front. **Paula costs nothing** (0.0 %).
+  The memory of the board is half as fast as the simulated one (139 clocks for 64 bytes, not 68), with RTG and AGA alike: that explains about 5 to 17 % (simulated earlier with `ACK=25`), not the difference between the two.
+  By the costs, scene by scene, runs 2 and 3 differ by a factor of 1.23 (1.12 to 1.46). Left are the Toccata and the OS.
+- Still missing: the same 10 seconds with the Toccata, `STATS FROM 88 TIME 10`, against 55.9 ms with Paula. Its line `the sound takes` says it directly.
