@@ -7,7 +7,8 @@ NAMES = 'flutepart bellydub mysticdub stallingangle sidrevival betterland sugarf
 # clocks for one of each with AMMX, fitted to the pictures below, cache misses and all; clear: a picture of 640x360
 COST = {'points': 202, 'tilted': 82.7, 'edges': 149, 'rings': 100, 'shapes': 1500, 'views': 1130, 'shapebands': 425, 'pieces': 171,
         'hits': 22.4, 'clamped': 7.83, 'rows': 307, 'blocks': 20.6, 'fullruns': 37.1, 'blendruns': 209, 'fullpx': 0.753, 'blendpx': 0.988, 'blendnew': 12.8,
-        'chunks': 11.8, 'stillpx': 0.999, 'stillblendpx': 12.1, 'masked': 11.9, 'clear': 109000}
+        'chunks': 11.8, 'stillpx': 0.999, 'stillblendpx': 12.1, 'masked': 11.9, 'clear': 109000,
+        'looks': 180}     # not fitted: look(), pick() and the points it copies by PROFILE=1 at 77.75, 80.25 and 370.75 s
 # M clocks of play_frame() in the simulation, caches empty before each: time, as the player draws it, and without copies where it draws some
 MEASURED = [(23.25, 3.13, 2.48), (28.25, 4.10, 3.52), (41.75, 3.05, 0), (37.75, 6.09, 0), (73.75, 9.40, 0), (60.25, 21.51, 0),
             (90.75, 2.85, 1.65), (89.25, 5.86, 0), (121.75, 4.86, 0), (139.25, 15.15, 0), (158.25, 4.94, 2.67), (174.25, 3.77, 0),

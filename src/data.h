@@ -35,7 +35,7 @@ typedef unsigned short u16;
 typedef unsigned int u32;
 typedef float f32;
 
-#define DAT_MAGIC 0x4d534732                    /* 'MSG2' */
+#define DAT_MAGIC 0x4d534733                    /* 'MSG3' */
 #define DAT_NEAR  0.25f                         /* the near plane, in units of w */
 #define DAT_EXPO  (1 / 30.0f)                   /* s, the original's exposure: from t - 1/60 to t + 1/60 */
 
@@ -58,7 +58,7 @@ typedef struct {
 } DatEnt;
 
 typedef struct {
-	f32 tol;                                /* no point is further from the full outline, in mesh points */
+	f32 tol;                                /* about how far a point is from the full outline at most, in mesh points */
 	u16 nring, npoint;
 	u32 ring;                               /* offset of u16 points[nring], filled up to a multiple of 4, then s16 xy[npoint][2] */
 } DatLod;                                       /* closed rings. Inside is where the windings do not add up to 0 */
@@ -70,8 +70,18 @@ typedef struct {
 	f32 hsla[4];
 	u32 ramp;                               /* offset of a DatRamp, or 0 */
 	u32 grow;                               /* offset of a DatGrow, or 0; for V_GROW */
+	u32 pieces;                             /* offset of a DatPieces, or 0 */
 	DatLod lod[1];                          /* nlod of them, the finest first */
 } DatMesh;
+
+/* So that a player need not move the points of a long outline that are not on the picture, nor all of them as fine as the nearest: its rings are cut into
+   pieces of some 32 points, a short ring is one piece. Of a piece that lies on one side of the picture, or behind the eye, the first point is enough: the
+   next one is that of the next piece. Otherwise it can have any of the levels that have pieces, for the first point of a piece is in all of them. */
+typedef struct {
+	u16 nlod, pad;                          /* the finest levels have pieces; the coarsest may be a rectangle for all of the mesh, and has none */
+	u16 piece[1];                           /* 3 + nlod for each: s16 x, y; u16 r, a circle around it; u16 first[nlod], the number of its first point among all of
+	                                           a level. Those of a ring come one after the other. After the last piece one more, for its first[] */
+} DatPieces;
 
 typedef struct { f32 c[4], dx[4], dy[4]; } DatRamp;     /* r, g, b, a = c + dx * ix + dy * iy, limited to 0..1 */
 
@@ -107,7 +117,7 @@ typedef struct {
 	/* D_TILT: f32 w[3];   D_COL: f32 mul[4], add[3];   D_GROW: f32 g, gy, gz, gw;   in this order */
 } DatRec;
 
-_Static_assert(sizeof(DatHead) == 32 && sizeof(DatMesh) == 60 && sizeof(DatRec) == 44 && sizeof(DatRow) == 12 && sizeof(DatGrow) == 16, "tools/bake.py writes these sizes");
+_Static_assert(sizeof(DatHead) == 32 && sizeof(DatMesh) == 64 && sizeof(DatRec) == 44 && sizeof(DatRow) == 12 && sizeof(DatGrow) == 16, "tools/bake.py writes these sizes");
 
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 #define F16(x) (x)

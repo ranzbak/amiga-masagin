@@ -13,7 +13,7 @@ class Dat:
     def __init__(s, path):
         s.d = open(path, 'rb').read(); s.seen = {}
         magic, size, s.nkey, keys, s.nent, s.ents, *s.cards = s.u('8I', 0)
-        assert magic == 0x4d534732 and size == len(s.d), 'not a masagin.dat'
+        assert magic == 0x4d534733 and size == len(s.d), 'not a masagin.dat'
         s.times = s.a('f4', 2 * s.nkey, keys)[::2]; s.keys = s.a('u4', 2 * s.nkey, keys)[1::2].tolist()
     def u(s, f, at): return struct.unpack_from('>' + f, s.d, at)
     def a(s, t, n, at): return np.frombuffer(s.d, '>' + t, n, at).astype(t)
@@ -31,7 +31,7 @@ class Dat:
             n, = s.u('H', grow); rows = s.u('%dH' % n, grow + 2); me.grow = s.a('i2', 6 * sum(rows), grow + (2 * n + 5 & ~3)).reshape(-1, 6) if n else s.a('f4', 3, grow + 4)
             me.rows = rows
         for i in range(nlod):
-            tol, nr, n, r = s.u('fHHI', at + 48 + 12 * i)
+            tol, nr, n, r = s.u('fHHI', at + 52 + 12 * i)
             me.lods.append((tol, s.a('u2', nr, r).astype(int), s.a('i2', 2 * n, r + (2 * nr + 3 & ~3)).reshape(n, 2)))
         s.seen[at] = me
         return me

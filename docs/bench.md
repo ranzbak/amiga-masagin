@@ -22,6 +22,11 @@ simulated runs, in C and in AMMX, equals the PC's.
 5. **Growing shapes by their two sides**, not by triangles: up to where the shape ends, and only the rows that the size on the picture asks for (`tol` in
    `src/data.h`), as levels of detail do for outlines. Before that a vine at rest took 3 to 4 M clocks a picture: of its 1,680 triangles 470 were cut each time,
    at 2,050 clocks a cut, and there were no levels.
+6. **Only the points a picture needs** (`DatPieces` in `src/data.h`, `look()` and `pick()` in `src/play.c`). A point costs 200 clocks, 285 tilted, and an edge 150
+   more, to look at a piece of some 32 points 50 to 80 and what the cache misses: so of the pieces of a large outline that are off the picture only the first
+   point is moved, and where a shape is tilted each piece has its own level. A shape wholly on the picture and about as far away everywhere is drawn as before.
+   And the levels are coarser: a ring gets its area back after points were left out, so that fewer have to stay, a thin or a small one is a rectangle in the
+   end, and so is a whole mesh that is about a pixel. @RESULT@
 
 ## The loops
 A span is a row of a shape with both its soft ends and the gap to the next.
