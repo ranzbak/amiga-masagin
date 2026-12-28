@@ -1,6 +1,6 @@
 # M15 The Toccata is fed with less work
 
-**Waits for: Paul, the patched library on the board: `Masagin STATS FROM 80 TIME 10`, `the sound takes` was 11.8 %.**
+**Waits for: Paul, the library that the board has (size, or the file itself), and what the crash looks like.**
 
 ## Goal
 Through AHI it takes **11.9 % of the processor** (board, `docs/board.md`): about 300 clocks for each stereo sample. All times of a picture are 1.14 times as long for it. Without, 14.3 pictures a second would be about 16 (estimate).
@@ -38,3 +38,5 @@ The measurement: `make TocTest` (`tools/toctest/toctest.c`), on the board `TocTe
   a. The FIFO takes a long in one cycle, as chip RAM does (`hwr2`, `lwr2`): 2.5 %, with this same library. Order: high word first, of each word the low byte first.
   b. A second address of the FIFO on the fast side, where the card's memory is (12.4 clocks a long): about 0.5 %. The library then needs one more change, the address of the FIFO (at $2B6).
   c. The Toccata reads its samples from memory by itself: about 0 %, and a new driver.
+- 2026-12-28, board: **the Amiga crashes when Masagin starts with the patched library**, after a reset too. Not in the emulator (68040). The patch has no relocation and no jump from outside in it. Not known: which version the board has
+  (the patch was made from the emulator's copy, 16100 bytes), and what the crash looks like. Next: Paul's own library to the PC, compare.
