@@ -90,6 +90,8 @@ In C, a little before the last changes: 192.75 s 10.3, 62.25 s 10.4, 185.75 s 9.
 edge rows and the boxes of its shapes; the constants are fitted to 55 measurements. It is 12 % off on average, 47 % at 383.75 s. More than the budget leaves
 fewer copies, or none: 268 of 946 pictures have some. The eight of them that were measured take 1.2 to 5.7 M clocks, 15.1 pictures a second or more. To look whether
 a shape moves costs 2,800 clocks and is in the budget; a copy 8,300 besides its points.
+That was for a budget of 5.5 M. On the board (2026-12-28, 14.3 pictures a second over the whole demo, before 11.3) drawing took 1.34 times as long as by these costs, the median
+of the scenes (0.94 to 1.88, most in bellydub), and the copy to the card 18.8 ms. So the budget is 4.0 M since.
 
 `tools/counts.py` for every half second, by these costs; pictures a second, median / 10th percentile, with 1.8 M clocks for the copy at 640x360 and 22.2 clocks a pixel for
 AGA at 320x180, chip RAM taken to be as fast as other memory:

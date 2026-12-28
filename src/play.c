@@ -5,7 +5,8 @@
 enum { GROWPOINTS = 5000, CUTS = 1000,          /* of one mesh; points where the ends of growing cut its triangles */
        SHAPE = 3400, LOOK = 2800, POINT = 350, TRIANGLE = 200, CUT = 2050, EDGEROW = 45, PIXEL = 1, MIXED = 3, COPY = 8300, COPYROW = 25,
                                                 /* clocks, about, for what a picture has, and to look whether a shape moves: docs/bench.md */
-       BUDGET = 5500000 };                      /* so many leave 15 pictures a second: more than this, and there are fewer copies, or none */
+       BUDGET = 4000000 };                      /* so many leave 15 pictures a second on the board, where they take a third longer than simulated, and the copy to
+                                                   the card 19 ms: more than this, and there are fewer copies, or none */
 #define FINE   (.35f * PIX)                     /* how far off an outline may be */
 #define SOFT   .5f                              /* grow[2] less than this: the end of the shape is soft */
 #define STEP   (1.5f / 3840)                    /* s: two records closer than this are a jump */
