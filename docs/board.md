@@ -88,3 +88,9 @@ pictures, 5 % shorter, fits a sound of about 7 % (estimate). The program after t
 | alienvisit | 15.1 / 48.6 / 16.9 |
 | showdown | 9.2 / 86.0 / 22.4 |
 | credits | 54.5 / 5.1 / 12.8 |
+
+## 80 to 90 s, the same program, RTG 640x360, Paula, OS on
+
+**12.1** pictures a second / 62.6 / 18.8, page flip 1.0; mysticdub 12.4 / 61.0 / 18.8, stallingangle 10.9 / 72.5 / 18.6. 64 bytes not in the cache 1383 and 1327 ns to read, 1876 to write; plain writes 37.2 MB/s.
+Drawing and copying together 81.4 ms, 89.6 with the Toccata and the second patch: **the Toccata takes 9.2 % of the time of a picture** (mysticdub 9.3, stallingangle 8.2). That is more than the 6.8 % expected for the processor alone;
+what the sound throws out of the caches may be the rest (not measured). The same comparison with the original library was not made.

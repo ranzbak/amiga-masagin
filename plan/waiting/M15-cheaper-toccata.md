@@ -1,6 +1,6 @@
 # M15 The Toccata is fed with less work
 
-**Waits for: Paul, a board run with the program that measures the sound better (`Masagin STATS FROM 80 TIME 10`), and whether the music sounds right. The first run with the second patch said 0.0 %, see `docs/board.md`.**
+**Waits for: Paul: does the music sound right with the second patch; the same run with the original library; whether the core gets a or b below.**
 
 ## Goal
 Through AHI it takes **11.9 % of the processor** (board, `docs/board.md`): about 300 clocks for each stereo sample. All times of a picture are 1.14 times as long for it. Without, 14.3 pictures a second would be about 16 (estimate).
@@ -41,3 +41,4 @@ The measurement: `make TocTest` (`tools/toctest/tocTest.c`), on the board `TocTe
   c. The Toccata reads its samples from memory by itself: about 0 %, and a new driver.
 - 2026-12-28, board, first patch: Paul saw what looked like a crash when Masagin started; after a reboot it started, after a wait. The changed loop cannot be the cause, it never ran. Cause not known.
   (the patch was made from the emulator's copy, 16100 bytes), and what the crash looks like. Next: Paul's own library to the PC, compare.
+- 2026-12-28, board, second patch: 89.6 ms a picture with the Toccata, 81.4 with Paula, the same program and stretch: 9.2 %. `STATS` itself said 0.0 %, which cannot be: not explained, the next program prints the ticks.
