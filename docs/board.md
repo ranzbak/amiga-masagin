@@ -94,3 +94,30 @@ pictures, 5 % shorter, fits a sound of about 7 % (estimate). The program after t
 **12.1** pictures a second / 62.6 / 18.8, page flip 1.0; mysticdub 12.4 / 61.0 / 18.8, stallingangle 10.9 / 72.5 / 18.6. 64 bytes not in the cache 1383 and 1327 ns to read, 1876 to write; plain writes 37.2 MB/s.
 Drawing and copying together 81.4 ms, 89.6 with the Toccata and the second patch: **the Toccata takes 9.2 % of the time of a picture** (mysticdub 9.3, stallingangle 8.2). That is more than the 6.8 % expected for the processor alone;
 what the sound throws out of the caches may be the rest (not measured). The same comparison with the original library was not made.
+
+## The whole demo, the same program 8c19dc5, RTG 640x360, Toccata, core p9s1
+
+Read from Paul's photo, evening of 2026-12-28. p9s1 was loaded at 21:42 (word of the session that builds the images; the photo does not show the image).
+**19.9** pictures a second / 33.7 / 15.8, page flip 0.5; on p8a 19.0 / 35.3 / 16.7. **This is what later programs are compared with.** No shape left out for want of room, no crash.
+Plain writes 37.4 MB/s; 64 bytes not in the cache 1290 and 1241 ns to read, 1859 to write. Sound read in 17.9 s (40 s in the first runs), decoded in 18.9.
+"The sound takes 7.0 % of the processor": for the first time a figure that fits the 6.8 % expected of the second patch of the library.
+Drawing and copying are both about 5 % shorter. Why was not looked into: the copy hardly depends on the faster comparisons of floats, so it is not those alone.
+
+| scene | |
+|---|---|
+| flutepart | 24.7 / 25.9 / 14.1 |
+| bellydub | 22.6 / 28.9 / 14.8 |
+| mysticdub | 8.8 / 91.2 / 21.4 |
+| stallingangle | 25.9 / 20.4 / 17.5 |
+| sidrevival | 13.4 / 55.2 / 18.6 |
+| betterland | 22.1 / 29.0 / 15.5 |
+| sugarfairy | 15.7 / 47.7 / 15.5 |
+| itsallright | 37.4 / 11.4 / 14.7 |
+| eternalhappiness | 14.3 / 52.1 / 17.4 |
+| turbulences | 8.3 / 98.1 / 21.6 |
+| aurevoir | 16.2 / 43.3 / 17.8 |
+| readysteadygo | 18.2 / 39.0 / 15.3 |
+| evolution | 7.9 / 105.8 / 19.4 |
+| alienvisit | 15.8 / 46.5 / 16.4 |
+| showdown | 9.3 / 84.3 / 22.1 |
+| credits | 56.7 / 4.9 / 12.2 |
