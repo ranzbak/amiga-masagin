@@ -53,8 +53,8 @@
 	.equ	M_SUB,3
 	.equ	M_INVERT,4
 	.equ	M_MULTIPLY,5
-	.equ	CELLS,648*2                     /* bytes from a row to the next: cells, marks */
-	.equ	MARKS,162
+	.equ	CELLS,656*2                     /* bytes from a row to the next: cells, marks */
+	.equ	MARKS,164
 
 /* void am_...(const Rows *): rows of a shape in a band.
    a0 pixels, a1 cells, a2 marks: one block of 4 pixels further in all three; a5 the mark behind the last, set so that a search ends there;
@@ -552,7 +552,7 @@
 	clr.b	(%a5)
 	add.l	%a4,%a2
 	lea	MARKS(%a5),%a5
-	lea	-16(%a0,%a6.l),%a0              /* 1280 bytes a row, not CELLS */
+	lea	1280-CELLS(%a0,%a6.l),%a0
 	add.l	%a6,%a1
 	.if	\shade
 	subq.l	#1,56(%sp)
