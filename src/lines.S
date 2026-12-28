@@ -806,7 +806,7 @@ move_whole:
 	fsadd.x	%fp3,%fp2
 	fsadd.x	%fp5,%fp4
 	fsadd.x	%fp1,%fp0
-	fsmove.s #1,%fp6
+	fmove.w	#1,%fp6
 	fsadd.s	32(%a6),%fp2
 	fsadd.s	8(%a6),%fp4
 	fsadd.s	20(%a6),%fp0
@@ -829,11 +829,12 @@ move_tilted:
 	moveq	#0,%d6
 	moveq	#0,%d7
 	begin_
-	bra	2f
+	bra	.Lfirst
 .Ltilted:
 	begin_
 	enlarge	%d2,%d0,.Lout
-2:	cmp.l	#0x3e800000,%d3                 /* DAT_NEAR */
+.Lfirst:
+	cmp.l	#0x3e800000,%d3                 /* DAT_NEAR */
 	ble	.Lnear
 	fsmul.x	%fp6,%fp4
 	fsmul.x	%fp6,%fp0

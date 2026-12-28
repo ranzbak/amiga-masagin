@@ -11,7 +11,6 @@ enum { TALL = 32,                               /* sample lines from which an ed
    edge in this band, * 16, and how this one goes: 1 up, 2 * K: 1 << K crossings a row, or 2 * SIDE. src/lines.S knows this */
 typedef struct { int x, dx; s16 room, left; u32 next; } Edge;
 enum { ROW = STRIDE << 16, SIDE = 3 };          /* it goes over a side of the picture: x is without the rows then */
-typedef u32 __attribute__((may_alias)) any32;   /* two cells, four marks, two pixels */
 
 int draw_w, draw_h, draw_rows, draw_npoint, draw_lost, draw_fine, ammx;
 
@@ -412,13 +411,14 @@ static __attribute__((noinline)) void through_mask(const Rows *r, u8 *mask, int 
 }
 
 /* ------------------------------------------------------------------ the picture */
-typedef struct {
-	Rows r; Resolve *how; u16 *head;
-	int flags, mode, copies, ls, less, hard;        /* ls: of each copy */
-	int row, end, edges;                            /* its rows on the picture */
-	int point, ring, nring, x0, x1, y0, y1;
-	int tint[3];
-} Shape;
+typedef struct {                                /* in the order in which it is needed: a cache line is 16 bytes, and few shapes are in the cache still when the next band comes */
+	u16 *head; Resolve *how; u32 colour;
+	s16 row, end, x, last, alpha;                   /* its rows on the picture; its blocks */
+	u16 hard, edges; u8 flags, ls, less, ramp;      /* ls: of each copy */
+	int tint[3], right[3], down[3];
+	int x0, x1, y0, y1;
+	int point, ring, nring, mode, copies;
+} __attribute__((aligned(16))) Shape;
 static Shape shape[MAXSHAPE], *now;
 static int nshape, nring, blurred, masked;
 static u16 *heads, *ring;                               /* heads of all shapes, zero between pictures; points of each ring */
@@ -448,7 +448,7 @@ int draw_shape(int mode, int flags, u32 colour, int alpha)
 {
 	Shape *const s = shape + nshape;
 	if (nshape == MAXSHAPE) { draw_lost++; return -1; }
-	s->mode = mode; s->flags = flags; s->r.colour = colour; s->r.alpha = alpha; s->copies = 1; s->how = 0;
+	s->mode = mode; s->flags = flags; s->colour = colour; s->alpha = alpha; s->copies = 1; s->ramp = 0;
 	s->point = draw_npoint; s->ring = nring; s->nring = 0; s->x0 = s->y0 = 1 << 30; s->x1 = s->y1 = -(1 << 30);
 	if (flags & (D_CLEAR | D_WRITE | D_READ)) masked = 1;
 	now = s;
@@ -494,28 +494,31 @@ void draw_ring(int n)
 	}
 	{ const int box[4] = { x0, x1, y0, y1 }; draw_boxed(n, box, rows); }
 }
-static int near_(float x) { return (int)(x < 0 ? x - .5f : x + .5f); }
+INLINE int near_(float x) { return (int)(BITS(x) >> 31 ? x - .5f : x + .5f); }
 void draw_ramp(const float *v)
 {
 	enum { ROOM = 500 };                            /* so much the whole steps may be off at the other end of the picture */
-	const Pt *const p = point + now->point;
-	const int n = draw_npoint - now->point;
+	const float x0 = now->x0, x1 = now->x1, y0 = now->y0, y1 = now->y1, least = ROOM, most = 65535 - ROOM, soft = now->flags & D_HARD ? .2f : .5f;
 	int k, i;
 	for (k = 0; k < 3; k++) {
 		/* half a step more, for ramp() cuts the rest off; and in the middle of a pixel */
 		const float full = k == 1 ? 63 * 1024 : 31 * 2048, r = v[3 + k] * full, d = v[6 + k] * full;
-		const float more = (now->flags & D_HARD ? .2f : .5f) * (__builtin_fabsf(r) + __builtin_fabsf(d));    /* pixels that the shape only touches */
-		float at = v[k] * full + (k == 1 ? 512 : 1024), by = 1, lo = (r < 0 ? now->x1 : now->x0) * r + (d < 0 ? now->y1 : now->y0) * d, hi = (r < 0 ? now->x0 : now->x1) * r + (d < 0 ? now->y0 : now->y1) * d;
-		/* mostly the corners of its box are all right already; then its points are, too */
-		if (at + lo * (1.f / PIX) - more < ROOM || at + hi * (1.f / PIX) + more > 65535 - ROOM) for (lo = 1e30f, hi = -1e30f, i = 0; i < n; i++) { const float c = p[i].x * r + p[i].y * d; if (c < lo) lo = c; if (c > hi) hi = c; }
-		lo = at + lo * (1.f / PIX) - more; hi = at + hi * (1.f / PIX) + more;
-		if (lo < ROOM || hi > 65535 - ROOM) {
-			const float to = lo < ROOM ? ROOM : lo > 65535 - ROOM ? 65535 - ROOM : lo, till = hi > 65535 - ROOM ? 65535 - ROOM : hi < ROOM ? ROOM : hi;
-			by = hi > lo ? (till - to) / (hi - lo) : 0; at = to + (at - lo) * by;
+		const float more = soft * (__builtin_fabsf(r) + __builtin_fabsf(d));    /* pixels that the shape only touches */
+		const float a = x0 * r, b = x1 * r, c = y0 * d, e = y1 * d;
+		const int left = BITS(r) >> 31, up = BITS(d) >> 31;
+		float at = v[k] * full + (k == 1 ? 512 : 1024), by = 1, lo = at + ((left ? b : a) + (up ? e : c)) * (1.f / PIX) - more, hi = at + ((left ? a : b) + (up ? c : e)) * (1.f / PIX) + more;
+		if ((int)BITS(lo) < (int)BITS(least) || (int)BITS(hi) > (int)BITS(most)) {      /* mostly the corners of its box are all right already; then its points are, too */
+			const Pt *const p = point + now->point;
+			for (lo = 1e30f, hi = -1e30f, i = draw_npoint - now->point; i--; ) { const float c = p[i].x * r + p[i].y * d; if (c < lo) lo = c; if (c > hi) hi = c; }
+			lo = at + lo * (1.f / PIX) - more; hi = at + hi * (1.f / PIX) + more;
+			if (lo < least || hi > most) {
+				const float to = lo < least ? least : lo > most ? most : lo, till = hi > most ? most : hi < least ? least : hi;
+				by = hi > lo ? (till - to) / (hi - lo) : 0; at = to + (at - lo) * by;
+			}
 		}
-		now->tint[k] = (int)(at + .5f * by * (r + d)); now->r.right[k] = near_(r * by); now->r.down[k] = near_(d * by);
+		now->tint[k] = (int)(at + .5f * by * (r + d)); now->right[k] = near_(r * by); now->down[k] = near_(d * by);
 	}
-	now->how = resolve_for(1, now->mode);
+	now->ramp = 1;
 }
 
 #ifndef __mc68000__
@@ -563,9 +566,9 @@ static void set_up(int most)            /* where the shapes are; most: 1 << most
 		s->head = h - (y0 >> LBAND); h += k;
 		s->row = y0; s->end = y1;
 		if (s->flags & D_CLEAR) continue;
-		s->r.x = x0 >> 2; s->r.end = (x1 >> 2) + 1;
+		s->x = x0 >> 2; s->last = (x1 >> 2) + 1;
 		s->less = s->copies >> 1; s->hard = s->flags & D_HARD; s->ls = s->hard ? 0 : most - s->less;
-		if (!s->how) s->how = resolve_for(0, s->mode);
+		s->how = resolve_for(s->ramp, s->mode);
 		COUNT(T_SHAPE, 1);
 	}
 }
@@ -573,10 +576,11 @@ static void set_up(int most)            /* where the shapes are; most: 1 << most
 static void make_edges(Shape *s)
 {
 	const Pt *p = point + s->point;
-	int i;
-	for (s->edges = i = 0; i < s->nring; i++) s->edges += ring[s->ring + i];
-	if (nedge + s->edges >= MAXEDGE) { draw_lost++; s->edges = 0; return; }
-	nedge += s->edges;
+	int i, n = 0;
+	for (i = 0; i < s->nring; i++) n += ring[s->ring + i];
+	s->edges = 0;
+	if (nedge + n >= MAXEDGE) { draw_lost++; return; }
+	nedge += s->edges = n;
 	if (s->hard) s->hard = hard_edges(s, p, ring[s->ring]);
 	for (i = 0; i < s->nring; i++) {
 		const int n = ring[s->ring + i];
@@ -596,6 +600,7 @@ static void sort_shapes(void)
 }
 void draw_end(Row out)
 {
+	static Rows r;
 	int b, y, i, k;
 	set_up(blurred || draw_fine || draw_rows <= ROWS4 ? 2 : draw_rows <= ROWS2 ? 1 : 0);
 	sort_shapes();
@@ -618,11 +623,12 @@ void draw_end(Row out)
 			edges_in(b, cells, marks, s->ls, k, s->hard);
 #endif
 			if (top + to == s->end) nedge -= s->edges;
-			s->r.at = band + from * PITCH; s->r.cells = cells + from * STRIDE; s->r.marks = marks + from * MARKS; s->r.rows = to - from;
-			if (s->flags & (D_READ | D_WRITE)) through_mask(&s->r, mask + from * MAXW, s->flags);
+			r.at = band + from * PITCH; r.cells = cells + from * STRIDE; r.marks = marks + from * MARKS; r.rows = to - from; r.x = s->x; r.end = s->last;
+			if (s->flags & (D_READ | D_WRITE)) through_mask(&r, mask + from * MAXW, s->flags);
 			if (s->flags & D_NOCOLOUR) continue;
-			for (k = 0; k < 3; k++) s->r.tint[k] = (int)((u32)s->tint[k] + (u32)(top + from) * s->r.down[k]);
-			s->how(&s->r);
+			r.colour = s->colour; r.alpha = s->alpha;
+			if (s->ramp) for (k = 0; k < 3; k++) { r.tint[k] = (int)((u32)s->tint[k] + (u32)(top + from) * s->down[k]); r.right[k] = s->right[k]; r.down[k] = s->down[k]; }
+			s->how(&r);
 		}
 		for (y = 0; y < BAND && top + y < draw_h; y++) out(top + y, (u32 *)(band + y * PITCH));
 	}

@@ -3,6 +3,7 @@
 #include "../../src/draw.c"
 int play_init(const void *dat, unsigned long size, void *(*big)(unsigned long), int w, int h);
 extern int play_blur;
+int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box), move_tilted(Pt *out, const s16 *p, int n, const float *m, int *box);
 void play_frame(float t, Row row);              /* play.h would bring draw.h a second time */
 #ifdef HOST
 #include <stdio.h>
@@ -118,7 +119,20 @@ static void a_check(void)
 		for (b = 0; b < draw_h / BAND; b++) { add_edges(b, how); if (b % 3 == 2) { s = sum_of_marks(s) * 5 + sum_of(cells, -BAND * STRIDE / 2); clear_cells(); } }
 		report(NAME("check %d, edges, %s", k, hows[how]), "-", 1, 0, 0, s);
 	}
-	draw_init(0, 640, 360); ammx = 1;
+	draw_init(0, 640, 360);
+	for (k = 0; k < 12; k++) {              /* points: whole and tilted, the last ones far outside or behind the picture */
+		static s16 in[2 * 64];
+		static const int whole_[6] = { 3 * 4096, -4096, 5 << 16, 70000, 9 * 4096, -(7 << 20) };
+		const float tilted[9] = { .5f, -.125f, 3000, .25f, .75f, 1000, 1e-5f * (k & 3), -2e-5f * (k / 4), k > 6 ? .75f : 1 };
+		int box[5] = { 1 << 30, -(1 << 30), 1 << 30, -(1 << 30), 0 }, n;
+		seed = k + 5; for (i = 0; i < 128; i++) { const s16 v = (int)(rnd() % 65536 >> k % 3) - (32768 >> k % 3); ((u8 *)(in + i))[0] = v >> 8; ((u8 *)(in + i))[1] = v; }
+		for (i = 0; i < 64; i++) point[i].x = point[i].y = 0;
+		n = k % 4 == 3 ? move_whole(point, in, 64, whole_, 12 + k % 5, box) : move_tilted(point, in, 64, tilted, box);
+		if (k % 4 != 3) for (i = n; i < 64; i++) point[i].x = point[i].y = 0;           /* what lies behind the first bad one does not matter */
+		if (k % 4 != 3 && n < 64) box[0] = box[1] = box[2] = box[3] = box[4] = 0;
+		report(NAME("check %d, points, %d", k, k % 4 == 3 ? 64 : n), "-", 1, 0, 0, sum_of(point, 128) * 7 + sum_of(box, 5) * 3 + n);
+	}
+	ammx = 1;
 	for (shade = 0; shade < 2; shade++) for (mode = OPAQUE; mode <= MULTIPLY; mode++) for (k = 0; k < 4; k++) {
 		clear_cells(); rows_in(mode, 157); r.x = 2; below(k & 1); seed = k * 77 + mode + 1;
 		for (y = 0; y < BAND; y++) for (x = rnd() & 63; x < 624; x += rnd() % (rnd() & 1 ? 9 : 90)) if (x >= 8) { const int v = (int)(rnd() % 5 - 2) * 64, f = (int)(rnd() % 65); mark(y, x, v - f); cells[y * STRIDE + x + 1] += f; }

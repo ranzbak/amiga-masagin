@@ -21,10 +21,7 @@ int play_blur = 4;
 static f32 abs_(f32 x) { return __builtin_fabsf(x); }
 /* Leftovers of turns by 180 degrees and the like: 0 in effect, but their products become denormal, which a 68060 does not calculate with */
 #define TINY 0x26901d7d                         /* 1e-15 */
-/* A float looked at as a whole number: a comparison takes 1 clock then, not 11 */
-typedef u32 __attribute__((may_alias)) Bits;
-#define BITS(f) (*(const Bits *)&(f))
-#define SIZE(f) (BITS(f) & 0x7fffffff)          /* without its sign: in the same order as the numbers */
+#define SIZE(f) (BITS(f) & 0x7fffffff)
 static const u8 *file;
 #define AT(type, offset) ((const type *)(file + (offset)))
 static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int points, rows, copies; } drawn[MAXSHAPE];     /* the shapes at t; mesh 0: not to be blurred */
@@ -216,9 +213,8 @@ static int view(View *v, const State *s, const DatMesh *me, int down)
 }
 
 /* The points of a ring moved, box made larger, and how much y goes up and down in all. For the Amiga src/lines.S has both */
-#ifdef __mc68000__
 int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box), move_tilted(Pt *out, const s16 *p, int n, const f32 *m, int *box);
-#else
+#ifndef __mc68000__
 static int enlarge(int *box, const Pt *p, const Pt *last)
 {
 	if (p->x < box[0]) box[0] = p->x;
@@ -228,7 +224,7 @@ static int enlarge(int *box, const Pt *p, const Pt *last)
 	return p->y > last->y ? p->y - last->y : last->y - p->y;
 }
 /* flat, in whole numbers; gives that sum */
-static int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box)
+int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box)
 {
 	int rows = 0, i;
 	for (i = 0; i < n; i++, p += 2) {
@@ -238,7 +234,7 @@ static int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int
 	return rows + enlarge(box, out, out + n - 1);
 }
 /* with a division, as long as they are inside of all planes; gives how many, and the sum in box[4] */
-static int move_tilted(Pt *out, const s16 *p, int n, const f32 *m, int *box)
+int move_tilted(Pt *out, const s16 *p, int n, const f32 *m, int *box)
 {
 	int i;
 	for (box[4] = i = 0; i < n; i++, p += 2) {
@@ -435,11 +431,11 @@ static u32 to_565(const f32 *c) { return (int)(c[0] * 31 + .5f) << 11 | (int)(c[
 static f32 slope(const f32 *p)          /* one of them is denormal in the file: looked at as a whole number */
 {
 	union { u32 u; f32 f; } v;
-	v.u = F32(*(const Bits *)p);
+	v.u = F32(*(const any32 *)p);
 	if ((v.u >> 23 & 255) < 127 - 50) v.u = 0;
 	return v.f;
 }
-static void ramp_at(f32 *c, const DatRamp *r, f32 x, f32 y) { int i; for (i = 0; i < 4; i++) c[i] = FF(r->c[i]) + slope(&r->dx[i]) * x + slope(&r->dy[i]) * y; }
+INLINE f32 ramp_at(const DatRamp *r, int i, f32 x, f32 y) { return FF(r->c[i]) + slope(&r->dx[i]) * x + slope(&r->dy[i]) * y; }
 /* the same along the picture: at its corner, and what a pixel right and a pixel down add. Tilted that is no plane: the one through three corners of what shows */
 static void ramp_on(f32 *out, const DatRamp *r, const View *v, int fades)      /* fades: r, g and b times a */
 {
@@ -447,10 +443,18 @@ static void ramp_on(f32 *out, const DatRamp *r, const View *v, int fades)      /
 	const f32 x1 = limit(v->x1, x0 + PIX, draw_w * PIX + PIX), y1 = limit(v->y1, y0 + PIX, draw_h * PIX + PIX);
 	f32 c[3][4];
 	int i, k;
+	if (!fades && !m[6] && !m[7]) {                                                 /* flat: the picture's corner, a pixel right and one down, on the mesh */
+		const f32 by = 1 / (m[0] * m[4] - m[1] * m[3]), ax = m[4] * by, ay = -m[3] * by, bx = -m[1] * by, by_ = m[0] * by, x = -(m[2] * ax + m[5] * bx), y = -(m[2] * ay + m[5] * by_);
+		for (i = 0; i < 3; i++) {
+			const f32 dx = slope(&r->dx[i]), dy = slope(&r->dy[i]);
+			out[i] = FF(r->c[i]) + dx * x + dy * y; out[4 + i] = (dx * ax + dy * ay) * PIX; out[8 + i] = (dx * bx + dy * by_) * PIX;
+		}
+		return;
+	}
 	for (i = 0; i < 3; i++) {                                                       /* back from the picture to the mesh */
 		const f32 x = i == 1 ? x1 : x0, y = i == 2 ? y1 : y0, a = m[0] - x * m[6], b = m[1] - x * m[7], e = x * m[8] - m[2], c_ = m[3] - y * m[6], d = m[4] - y * m[7], f = y * m[8] - m[5];
 		const f32 by = 1 / (a * d - b * c_);
-		ramp_at(c[i], r, (e * d - b * f) * by, (a * f - e * c_) * by);
+		for (k = 0; k < 4; k++) c[i][k] = ramp_at(r, k, (e * d - b * f) * by, (a * f - e * c_) * by);
 		if (fades) for (k = 0; k < 3; k++) c[i][k] *= c[i][3];
 	}
 	for (i = 0; i < 4; i++) {
@@ -495,13 +499,11 @@ static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, con
 	l = level(me, &v);
 	if (me->ramp) {
 		const DatRamp *const ramp = AT(DatRamp, F32(me->ramp));
-		const f32 w = F16(me->box[2]) - F16(me->box[0]), h = F16(me->box[3]) - F16(me->box[1]);
-		ramp_at(r, ramp, F16(me->box[0]) + w * .5f, F16(me->box[1]) + h * .5f);
-		for (i = 0; i < 4; i++) r[i] = limit(r[i], 0, 1);
-		if (v.x1 - v.x0 < PIX && v.y1 - v.y0 < PIX) for (i = 0; i < 4; i++) c[i] *= r[i];         /* a dot */
+		const f32 w = F16(me->box[2]) - F16(me->box[0]), h = F16(me->box[3]) - F16(me->box[1]), x = F16(me->box[0]) + w * .5f, y = F16(me->box[1]) + h * .5f;      /* its middle */
+		if (v.x1 - v.x0 < PIX && v.y1 - v.y0 < PIX) for (i = 0; i < 4; i++) c[i] *= limit(ramp_at(ramp, i, x, y), 0, 1);  /* a dot */
 		else {
 			const int fades = mode == ALPHA && flags & V_ALPHA && abs_(slope(&ramp->dx[3])) * w + abs_(slope(&ramp->dy[3])) * h > .05f;
-			if (!fades) c[3] *= r[3];
+			if (!fades) c[3] *= limit(ramp_at(ramp, 3, x, y), 0, 1);
 			ramp_on(r, ramp, &v, fades);
 			if (fades) {            /* the alpha changes, too: what is there times 1 - a, and then the colour times a */
 				static const f32 one[4] = { 0, 0, 0, 1 };

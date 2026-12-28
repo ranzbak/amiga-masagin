@@ -3,6 +3,8 @@
 #include "row.h"
 typedef short s16;
 typedef unsigned short u16;
+typedef u32 __attribute__((may_alias)) any32;
+#define BITS(f) (*(const any32 *)&(f))          /* a float looked at as a whole number: a comparison takes 1 clock then, not 11 */
 typedef struct { int x, y; } Pt;                /* a pixel is PIX; within +- GUARD */
 
 enum { MAXW = 640, MAXH = 360, LPIX = 5, PIX = 1 << LPIX, GUARD = 128000,
