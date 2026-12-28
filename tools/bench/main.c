@@ -73,8 +73,8 @@ static void a_rows(void)
 		ROWS_BENCH(NAME("%s%s, %s", modes[mode], mode ? n ? ", over many colours" : ", over one colour" : "", by[ammx]), "pixel", MAXW * BAND, mode, 0, n, full_rows());
 	for (n = 0; n < 2; n++) for (mode = OPAQUE; mode <= MULTIPLY; mode++) for (ammx = 0; ammx < 2; ammx++)
 		ROWS_BENCH(NAME("ramp%s, %s, %s", n ? " that changes slowly" : "", modes[mode], by[ammx]), "pixel", MAXW * BAND, mode, 1, 0, { full_rows(); for (i = 0; i < 3 && n; i++) r.right[i] = 1 - i; });
-	for (n = 2; n < 7; n += 2) BENCH(NAME("through the mask, %s", n == 2 ? "written" : n == 4 ? "read" : "both"), "block of 4 pixels", MAXW / 4 * BAND, { clear_cells(); rows_in(OPAQUE, 160); spans(64, 88, -1); for (i = 0; i < BAND * MAXW; i++) mask[i] = i & 256 ? 255 : 0; },
-		through_mask(&r, mask, n), cells, -BAND * STRIDE / 2);
+	for (n = 0; n < 2; n++) BENCH(NAME("the mask %s", n ? "read" : "written"), "block of 4 pixels", MAXW / 4 * BAND, { clear_cells(); rows_in(OPAQUE, 160); spans(64, 88, -1); for (i = 0; i < BAND * MAXW; i++) mask[i] = i & 256 ? 255 : 0; },
+		if (n) read_mask(&r, mask); else write_mask(&r, mask, 0), cells, -BAND * STRIDE / 2);
 	clear_cells();
 }
 /* ------------------------------------------------------------------ edges */

@@ -494,6 +494,7 @@ static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, con
 	const DatLod *l;                                /* what is added needs no hard edges: two halves make a whole */
 	View v;
 	f32 c[4], r[12], plane[9];
+	if (!(flags & V_COLOR) && (how & D_READ || !(how & D_WRITE))) return;   /* nothing comes of it */
 	if (!view(&v, s, me, 0)) return;
 	colour(c, me, s);
 	if (flags & V_ALPHA && c[3] <= 0) return;

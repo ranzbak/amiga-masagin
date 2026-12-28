@@ -376,43 +376,59 @@ static void clear(void *at, u32 colour, int n)          /* n * 32 bytes */
 	do { p[0] = colour; p[1] = colour; p[2] = colour; p[3] = colour; p[4] = colour; p[5] = colour; p[6] = colour; p[7] = colour; p += 8; } while (--n);
 }
 
-/* The mask, 0 to 255 for each pixel, before resolve(): D_READ takes from the cells what it does not let through, D_WRITE adds to it what
-   the shape covers, D_NOCOLOUR leaves no cells to draw */
-static __attribute__((noinline)) void through_mask(const Rows *r, u8 *mask, int flags)
+/* what a marked block adds; its last pixel can lie half in the next one, and that has no mark for it */
+INLINE int marked_sum(const s16 *c, u8 *m) { if (c[4]) m[1] = 1; return c[0] + c[1] + c[2] + c[3]; }
+/* The mask, 0 to 255 for each pixel, before resolve(). D_READ takes from the cells what it does not let through. Most blocks are full or empty:
+   where it is full the cells stay as they are, but only if they add up to the same as before, or what was taken out would come back */
+static __attribute__((noinline)) void read_mask(const Rows *r, const u8 *mask)
+{
+	s16 *cells = r->cells; u8 *marks_ = r->marks;
+	int rows = r->rows;
+	COUNT(T_MASKED, rows * (r->end - r->x));
+	for (; rows; rows--, cells += STRIDE, marks_ += MARKS, mask += MAXW) {
+		const any32 *p = (const any32 *)mask + r->x;
+		s16 *c = cells + 4 * r->x; u8 *m = marks_ + r->x;
+		int n = r->end - r->x, i, sum = 0, was = 0;             /* the cells before this block, as they were and as they are now */
+		while (n) {
+			if (*p == ~0u && was == sum) {
+				do { if (*m) sum += marked_sum(c, m); c += 4; m++; p++; } while (--n && *p == ~0u);
+				was = sum;
+			} else if (!*p) {
+				if (was) *m = 1;
+				do {
+					if (*m) { sum += marked_sum(c, m); *m = was != 0; ((any32 *)c)[0] = ((any32 *)c)[1] = 0; c[0] = -was; was = 0; }
+					c += 4; m++; p++;
+				} while (--n && !*p);
+			} else {
+				if (*m && c[4]) m[1] = 1;
+				if (*m || was != covered(sum) || *p != ~0u) for (*m = i = 0; i < 4; i++) {
+					const int in = ((const u8 *)p)[i], a = covered(sum += c[i]) * (in + (in >> 7)) >> 8;
+					if ((c[i] = a - was)) *m = 1;
+					was = a;
+				}
+				c += 4; m++; p++; n--;
+			}
+		}
+	}
+}
+/* D_WRITE adds to it what the shape covers, and D_NOCOLOUR leaves no cells to draw */
+static __attribute__((noinline)) void write_mask(const Rows *r, u8 *mask, int nocolour)
 {
 	s16 *cells = r->cells; u8 *m = r->marks;
 	int rows = r->rows;
 	COUNT(T_MASKED, rows * (r->end - r->x));
 	for (; rows; rows--, cells += STRIDE, m += MARKS, mask += MAXW) {
-		int b, i, sum = 0, was = 0;
+		int b, i, sum = 0;
 		for (b = r->x; b < r->end; b++) {
 			s16 *const c = cells + 4 * b; u8 *const p = mask + 4 * b;
-			const u32 there = *(any32 *)p;
-			if (!(b & 3) && (!there || there == ~0u) && b + 4 <= r->end && !*(any32 *)(m + b) && !*c) {      /* mostly 16 pixels at once: one coverage, and the mask full or empty */
-				const any32 *const q = (any32 *)p;
-				if (q[1] == there && q[2] == there && q[3] == there) {
-					const int a = flags & D_READ && !there ? 0 : covered(sum);
-					if ((flags & D_NOCOLOUR || a == was) && (there || !a || !(flags & D_WRITE))) { b += 3; continue; }
-				}
+			if (!m[b]) {
+				const int a = covered(sum);
+				if (a == 256) *(any32 *)p = ~0u; else if (a) for (i = 0; i < 4; i++) if (a > p[i]) p[i] = a;
+				continue;
 			}
-			if (!(*(any32 *)c | *(any32 *)(c + 2))) {       /* one coverage */
-				const int a = flags & D_READ && !there ? 0 : covered(sum);
-				if ((!(flags & D_READ) || there == ~0u || !a) && (!(flags & D_WRITE) || !a || a == 256)) {
-					if (a && flags & D_WRITE) *(any32 *)p = ~0u;
-					if (flags & D_NOCOLOUR) continue;
-					c[0] = a - was; m[b] = a != was; was = a;
-					continue;
-				}
-			}
-			m[b] = 0;
-			for (i = 0; i < 4; i++) {
-				int a = covered(sum += c[i]);
-				if (flags & D_READ) a = a * (p[i] + (p[i] >> 7)) >> 8;
-				if (flags & D_WRITE && a > p[i]) p[i] = a > 255 ? 255 : a;
-				c[i] = 0;
-				if (flags & D_NOCOLOUR || a == was) continue;
-				c[i] = a - was; was = a; m[b] = 1;
-			}
+			if (c[4]) m[b + 1] = 1;
+			for (i = 0; i < 4; i++) { const int a = covered(sum += c[i]); if (a > p[i]) p[i] = a > 255 ? 255 : a; }
+			if (nocolour) { m[b] = 0; ((any32 *)c)[0] = ((any32 *)c)[1] = 0; }
 		}
 	}
 }
@@ -631,7 +647,7 @@ void draw_end(Row out)
 #endif
 			if (top + to == s->end) nedge -= s->edges;
 			r.at = band + from * PITCH; r.cells = cells + from * STRIDE; r.marks = marks + from * MARKS; r.rows = to - from; r.x = s->x; r.end = s->last;
-			if (s->flags & (D_READ | D_WRITE)) through_mask(&r, mask + from * MAXW, s->flags);
+			if (s->flags & D_READ) read_mask(&r, mask + from * MAXW); else if (s->flags & D_WRITE) write_mask(&r, mask + from * MAXW, s->flags & D_NOCOLOUR);
 			if (s->flags & D_NOCOLOUR) continue;
 			r.colour = s->colour; r.alpha = s->alpha;
 			if (s->ramp) for (k = 0; k < 3; k++) { r.tint[k] = (int)((u32)s->tint[k] + (u32)(top + from) * s->down[k]); r.right[k] = s->right[k]; r.down[k] = s->down[k]; }
