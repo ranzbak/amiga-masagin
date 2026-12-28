@@ -9,3 +9,4 @@ The same pictures to the last bit at any time t, with and without blur, at 640x3
 ## Notes
 - Needs M01 and M02: measure again after the merge, the gains overlap.
 - One picture each 2 s is not enough to bake from: look at every moment, and leave a margin.
+- 2026-12-28: in work, one agent, worktree `../masagin-m06`, branch `hidden`.
