@@ -180,15 +180,18 @@ static void feed_end(int planes)
 	cut_n = 0; stop = -1;
 }
 
-INLINE void reach(View *v, f32 x, f32 y, f32 w)
+/* the bits of a float as a whole number that is less where the float is less, and back: the Amiga compares floats slowly */
+INLINE int order(int bits) { return bits ^ (bits >> 31 & 0x7fffffff); }
+enum { X0, Y0, X1, Y1, NEAR_ };
+INLINE void reach(int *box, f32 x, f32 y, f32 w)
 {
-	const f32 a = 1 / w;
-	x *= a; y *= a;
-	if (x < v->x0) v->x0 = x;
-	if (x > v->x1) v->x1 = x;
-	if (y < v->y0) v->y0 = y;
-	if (y > v->y1) v->y1 = y;
-	if (w < v->near) v->near = w;
+	const f32 a = 1 / w, xa = x * a, ya = y * a;
+	const int i = order(BITS(xa)), j = order(BITS(ya)), k = BITS(w);
+	if (i < box[X0]) box[X0] = i;
+	if (i > box[X1]) box[X1] = i;
+	if (j < box[Y0]) box[Y0] = j;
+	if (j > box[Y1]) box[Y1] = j;
+	if (k < box[NEAR_]) box[NEAR_] = k;
 }
 INLINE void corner(Corner *c, const f32 *m, f32 x, f32 y) { c->x = m[0] * x + m[1] * y + m[2]; c->y = m[3] * x + m[4] * y + m[5]; c->w = m[6] * x + m[7] * y + m[8]; }
 INLINE void span(f32 *from, f32 *to, const f32 *m, f32 x0, f32 y0, f32 x1, f32 y1)
@@ -201,7 +204,7 @@ INLINE void span(f32 *from, f32 *to, const f32 *m, f32 x0, f32 y0, f32 x1, f32 y
 static int view(View *v, const State *s, const DatMesh *me, int down)
 {
 	const f32 g = FF(me->scale), k = draw_w * (PIX / 640.f), x = FF(me->ox) - s->px, y = FF(me->oy) - s->py;
-	const f32 bx0 = F16(me->box[0]), by0 = F16(me->box[1]), bx1 = F16(me->box[2]), by1 = F16(me->box[3]), wide = draw_w * PIX, high = draw_h * PIX, guard = GUARD, below = -GUARD;
+	const f32 bx0 = F16(me->box[0]), by0 = F16(me->box[1]), bx1 = F16(me->box[2]), by1 = F16(me->box[3]), wide = draw_w * PIX, high = draw_h * PIX, guard = GUARD, below = -GUARD, endless = 1e9f, least = DAT_NEAR;
 	const int flat = !(s->bits & D_TILT);
 	f32 *const m = v->m;
 	int i;
@@ -217,18 +220,24 @@ static int view(View *v, const State *s, const DatMesh *me, int down)
 		v->near = 1;
 	} else {
 		static Corner c[4];
-		v->x0 = v->y0 = v->near = 1e30f; v->x1 = v->y1 = -1e30f;
+		int box[5];
+		box[X0] = box[Y0] = box[NEAR_] = 0x7fffffff; box[X1] = box[Y1] = -box[X0];
 		for (i = 0; i < 3; i++) { m[i] += .5f * m[6 + i]; m[3 + i] += (down + .5f) * m[6 + i]; }
-		for (i = 0; i < 4; i++) corner(c + i, m, i == 1 || i == 2 ? bx1 : bx0, i > 1 ? by1 : by0);      /* one after the other */
+		for (i = 0; i < 3; i++) {                       /* one after the other */
+			const f32 a = m[3 * i] * bx0, b = m[3 * i] * bx1, c_ = m[3 * i + 1] * by0, d = m[3 * i + 1] * by1, e = m[3 * i + 2];
+			(&c[0].x)[i] = a + c_ + e; (&c[1].x)[i] = b + c_ + e; (&c[2].x)[i] = b + d + e; (&c[3].x)[i] = a + d + e;
+		}
 		for (i = 0; i < 4; i++) {
 			const Corner *const p = c + i, *const q = c + (i + 1 & 3);
-			if (p->w > DAT_NEAR) reach(v, p->x, p->y, p->w); else v->cut = 1 << P_NEAR;
-			if ((p->w > DAT_NEAR) != (q->w > DAT_NEAR)) {
+			const int front = (int)BITS(p->w) > (int)BITS(least);
+			if (front) reach(box, p->x, p->y, p->w); else v->cut = 1 << P_NEAR;
+			if (front != ((int)BITS(q->w) > (int)BITS(least))) {
 				const f32 f = (DAT_NEAR - p->w) / (q->w - p->w);
-				reach(v, p->x + (q->x - p->x) * f, p->y + (q->y - p->y) * f, DAT_NEAR);
+				reach(box, p->x + (q->x - p->x) * f, p->y + (q->y - p->y) * f, DAT_NEAR);
 			}
 		}
-		if (v->near > 1e9f) return 0;                   /* w goes up to 1e30: a point, and w * w is infinite */
+		for (i = 0; i < 5; i++) ((any32 *)&v->x0)[i] = order(box[i]);
+		if (box[NEAR_] > (int)BITS(endless)) return 0;                   /* w goes up to 1e30: a point, and w * w is infinite */
 	}
 	if (BITS(v->x1) >> 31 || BITS(v->y1) >> 31 || (int)BITS(v->x0) >= (int)BITS(wide) || (int)BITS(v->y0) >= (int)BITS(high)) return 0;
 	v->cut |= (BITS(v->x0) > BITS(below)) << P_LEFT | ((int)BITS(v->x1) > (int)BITS(guard)) << P_RIGHT | (BITS(v->y0) > BITS(below)) << P_TOP | ((int)BITS(v->y1) > (int)BITS(guard)) << P_LOW;
