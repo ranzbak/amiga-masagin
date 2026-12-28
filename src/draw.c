@@ -445,19 +445,27 @@ void draw_ring(int n)
 	const int right = draw_w * PIX, low = draw_h * PIX;
 	int x0 = now->x0, x1 = now->x1, y0 = now->y0, y1 = now->y1, sum = 0, px = p[n - 1].x, py = p[n - 1].y, i;
 	if (nring == MAXRING) { draw_lost++; return; }
-	py = py < 0 ? 0 : py > low ? low : py;
+	if (px < x0) x0 = px;                           /* so x0 <= x1 from here on */
+	if (px > x1) x1 = px;
+	if (py < y0) y0 = py;
+	if (py > y1) y1 = py;
 	for (i = n; i; i--, p++) {
+		const int x = p->x, y = p->y;
+		if (x < x0) x0 = x; else if (x > x1) x1 = x;
+		if (y < y0) y0 = y; else if (y > y1) y1 = y;
+	}
+	p -= n;
+	/* rows crossed, on the picture */
+	if (now->copies > 1) ;
+	else if (x0 > 0 && x1 < right && y0 >= 0 && y1 <= low) for (i = n; i; i--, p++) { const int y = p->y; sum += y > py ? y - py : py - y; py = y; }
+	else for (py = py < 0 ? 0 : py > low ? low : py, i = n; i; i--, p++) {
 		const int x = p->x; int y = p->y;
-		if (x < x0) x0 = x;
-		if (x > x1) x1 = x;
-		if (y < y0) y0 = y;
-		if (y > y1) y1 = y;
 		y = y < 0 ? 0 : y > low ? low : y;
 		if ((x > 0 || px > 0) && (x < right || px < right)) sum += y > py ? y - py : py - y;
 		px = x; py = y;
 	}
 	now->x0 = x0; now->x1 = x1; now->y0 = y0; now->y1 = y1; now->nring++;
-	ring[nring++] = n; draw_npoint += n; if (now->copies == 1) draw_rows += sum >> LPIX;
+	ring[nring++] = n; draw_npoint += n; draw_rows += sum >> LPIX;
 }
 static int near_(float x) { return (int)(x < 0 ? x - .5f : x + .5f); }
 void draw_ramp(const float *v)
