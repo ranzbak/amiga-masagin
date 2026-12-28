@@ -53,3 +53,8 @@ Both memory lines were taken with the OS on and no sound, so they differ in the 
 
 1,224 ns are 139 clocks at 113.44 MHz for a line of 64 bytes, 52 MB/s. The simulation of `docs/bench.md` (`ACK=10`) has 68 for the same loop; it is 28 + 4 x `ACK`, so the board is like
 `ACK=28` (simulated: 10, 20, 25, 30, 35 give 68, 108, 128, 148, 168). Writes are like `ACK=18`, a long word to the card (12.4 clocks) like 7 to 8: 15 clocks at `ACK=10`, 25 at 20.
+
+## 80 to 90 s, the same program and image, RTG 640x360, Toccata Fast 16 bit stereo++, with blur
+
+10.4 pictures a second / 73.6 / 22.1; mysticdub (80 to 88.6 s) 10.7 / 70.6 / 22.2, stallingangle (its first 1.5 s) 8.7 / 93.1 / 21.7. **The sound takes 11.9 % of the processor.**
+64 bytes not in the cache: 1249 and 1240 ns to read, 1972 to write. Plain writes 37.5 MB/s.
