@@ -518,6 +518,7 @@ static void colour(f32 *c, const DatMesh *me, const State *s)
 	if (same) { for (i = 0; i < 4; i++) c[i] = last[i]; return; }
 	for (i = 0; i < 4; i++) v[i] = FF(me->hsla[i]) * s->col[i];
 	for (i = 0; i < 3; i++) v[i] += FF(me->hsla[3]) * s->col[4 + i];
+	if (!BITS(me->hsla[2]) && v[2] == .05f) v[2] = .152f;           /* not as in the original: only its flags have this black, and on a black ground few screens show it; now as in the flag at 224 s */
 	for (i = 1; i < 4; i++) v[i] = limit(v[i], 0, 1);
 	high = v[2] <= .5f ? v[2] * (1 + v[1]) : v[2] + v[1] - v[2] * v[1]; low = 2 * v[2] - high;
 	c[0] = hue(low, high, v[0] + 1 / 3.f); c[1] = hue(low, high, v[0]); c[2] = hue(low, high, v[0] - 1 / 3.f); c[3] = v[3];
