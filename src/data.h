@@ -35,7 +35,7 @@ typedef unsigned short u16;
 typedef unsigned int u32;
 typedef float f32;
 
-#define DAT_MAGIC 0x4d534732                    /* 'MSG2' */
+#define DAT_MAGIC 0x4d534733                    /* 'MSG3' */
 #define DAT_NEAR  0.25f                         /* the near plane, in units of w */
 #define DAT_EXPO  (1 / 30.0f)                   /* s, the original's exposure: from t - 1/60 to t + 1/60 */
 
@@ -90,10 +90,14 @@ typedef struct {
 	f32 plane[3];                           /* 0: u = plane[0] + plane[1] * ix + plane[2] * iy */
 } DatGrow;
 
+/* What nobody sees until the next key, because opaque shapes lie over it or it is off the picture: tools/hide.c finds it. A picture without it has fewer
+   edges, by which the player chooses its sample lines and whether there are copies for blur. So that it stays the same to the last bit, lines says how many
+   lines it has with everything, and there is never blur then. The meshes of all entities of a key are numbered in drawing order: from turn[0] on they
+   are hidden, from turn[1] on seen, from turn[2] on hidden, and so on until 65535 */
 typedef struct {
-	u8 bg[3], pad;
-	u16 nrec, pad2;
-	u32 rec[1];                             /* nrec offsets of a DatRec */
+	u8 bg[3], lines;                        /* 0: draw everything; 1, 2, 3: 1, 2, 4 sample lines a row. In the low 4 bits for 640x360, above them for 320x180 */
+	u16 nrec, pad;
+	u32 rec[1];                             /* nrec offsets of a DatRec, then, if lines is not 0, u16 turn[], filled up to a multiple of 4 */
 } DatKey;
 
 enum { D_TILT = 1, D_COL = 2, D_GROW = 4 };

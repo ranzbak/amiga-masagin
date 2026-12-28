@@ -19,7 +19,7 @@ typedef struct {
 } View;
 typedef struct { f32 x, y, w; } Corner;         /* before the division */
 
-int play_blur = 4;
+int play_blur = 4, play_all;
 static f32 abs_(f32 x) { return __builtin_fabsf(x); }
 /* Leftovers of turns by 180 degrees and the like: 0 in effect, but their products become denormal, which a 68060 does not calculate with */
 #define TINY 0x26800000                         /* 2^-50; view_tilted() knows it, too */
@@ -27,6 +27,7 @@ static f32 abs_(f32 x) { return __builtin_fabsf(x); }
 static const u8 *file;
 #define AT(type, offset) ((const type *)(file + (offset)))
 static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int made, rows, copies; } drawn[MAXSHAPE];       /* the shapes at t; mesh 0: not to be blurred; made: clocks for its points */
+static int nth;                                 /* the number in the key of the mesh to be drawn */
 static int ndrawn, made;                        /* made: of all, and for the pixels */
 
 int play_init(const void *dat, unsigned long size, void *(*big)(unsigned long), int w, int h)
@@ -551,6 +552,21 @@ static void shape(int mode, int flags, const f32 *c, const f32 *plane, const Dat
 		 * (plane || alpha < 255 || mode != ALPHA || flags & (D_READ | D_WRITE) ? MIXED : PIXEL);
 	if (plane) draw_ramp(plane);
 }
+/* 1: all points are between the same two sample lines, so there is nothing to draw. Known only where the number of lines is, and exactly: by the
+   whole numbers that its points are made with. Tilted: .25 is far more than floats are off in so small a shape */
+static int too_low(const DatMesh *me, const State *s, const View *v, int hard)
+{
+	const int sh = LPIX - (hard ? 0 : draw_most), r = (1 << sh >> 1) - 1;
+	const f32 high = v->y1 - v->y0, most = 1 << sh;
+	static int a[6];
+	int y0, y1, by;
+	if (draw_most < 0 || (int)BITS(high) >= (int)BITS(most) || v->cut || s->bits & D_GROW) return 0;
+	if ((by = in_whole(a, me, v->m))) {
+		const int left = a[3] * F16(me->box[0]), right = a[3] * F16(me->box[2]), top = a[4] * F16(me->box[1]), low = a[4] * F16(me->box[3]);
+		y0 = a[5] + (left < right ? left : right) + (top < low ? top : low) >> by; y1 = a[5] + (left < right ? right : left) + (top < low ? low : top) >> by;
+	} else { y0 = cut_off(v->y0 - .25f); y1 = cut_off(v->y1 + .25f); }
+	return y0 + r >> sh == y1 + r >> sh;
+}
 /* split: other shapes of the entity are in pieces. The facets of the gems lie side by side like pieces, and some of them are a shape of their own */
 static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, const State *s)
 {
@@ -561,7 +577,7 @@ static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, con
 	static View v;
 	static f32 c[4], r[12], plane[9];
 	if (!(flags & V_COLOR) && (how & D_READ || !(how & D_WRITE))) return;   /* nothing comes of it */
-	if (!view(&v, s, me, .5f)) return;
+	if (!view(&v, s, me, .5f) || too_low(me, s, &v, how & D_HARD)) return;
 	colour(c, me, s);
 	if (flags & V_ALPHA && c[3] <= 0) return;
 	if (!(flags & V_ALPHA) || mode >= INVERT) c[3] = 1;
@@ -589,9 +605,11 @@ static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, con
 }
 static void picture(const DatKey *k, u32 back, f32 t)
 {
-	const int n = F16(k->nrec);
-	int i, j, split;
-	draw_begin(back); ndrawn = made = 0; to_right = draw_w * PIX; to_low = draw_h * PIX; zoom = draw_w * (PIX / 640.f);
+	const int n = F16(k->nrec), lines = play_all ? 0 : k->lines >> (draw_w < MAXW ? 4 : 0) & 15;
+	static const u16 never = 65535;
+	const u16 *turn = lines ? (const u16 *)(k->rec + n) : &never;
+	int i, j, split, hidden = 0;
+	draw_begin(back); draw_most = lines && draw_fine ? 2 : lines - 1; nth = 0; ndrawn = made = 0; to_right = draw_w * PIX; to_low = draw_h * PIX; zoom = draw_w * (PIX / 640.f);
 	for (i = 0; i < n; i++) {
 		const DatRec *const rec = AT(DatRec, F32(k->rec[i]));
 		const DatEnt *const e = AT(DatEnt, F32(AT(DatHead, 0)->ents)) + F16(rec->ent);
@@ -599,9 +617,12 @@ static void picture(const DatKey *k, u32 back, f32 t)
 		const int flags = F16(e->flags), meshes = F16(e->nmesh);
 		static State s;
 		if (flags & V_ZCLEAR && (j = draw_shape(OPAQUE, D_CLEAR, 0, 0)) >= 0) { drawn[j].mesh = 0; ndrawn = j + 1; }
+		#define TURN if (nth == F16(*turn)) { turn++; hidden = !hidden; }
+		TURN
+		if (hidden && nth + meshes <= F16(*turn)) { nth += meshes; continue; }
 		state_at(&s, rec, t);
 		for (split = j = 0; j < meshes; j++) split |= AT(DatMesh, F32(mesh_[j]))->hard;
-		for (j = 0; j < meshes; j++) mesh(rec, flags, split, AT(DatMesh, F32(mesh_[j])), &s);
+		for (j = 0; j < meshes; j++, nth++) { TURN if (!hidden) mesh(rec, flags, split, AT(DatMesh, F32(mesh_[j])), &s); }
 	}
 }
 
@@ -680,7 +701,7 @@ void play_frame(f32 t, Row row)
 	const int i = key_at(t), j = i + 1 < (int)F32(AT(DatHead, 0)->nkey) ? i + 1 : i;
 	const f32 a = FF(times[i].t);
 	picture(key(i), ground(key(i)->bg, key(j)->bg, j > i ? limit((t - a) / (FF(times[j].t) - a), 0, 1) : 0), t);
-	if (play_blur > 1) blur(key(key_at(t - .375f * DAT_EXPO)), t);
+	if (play_blur > 1 && draw_most < 0) blur(key(key_at(t - .375f * DAT_EXPO)), t);
 	draw_end(row);
 }
 void play_card(int end, Row row)

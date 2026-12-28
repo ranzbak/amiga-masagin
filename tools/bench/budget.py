@@ -24,7 +24,7 @@ def clocks(r, size=1.):
     return sum(c * r[k] for k, c in COST.items() if k != 'clear') + COST['clear'] * size
 
 if __name__ == '__main__':
-    still, drawn = ({r['t']: r for r in count(sys.argv[1], *how)} for how in (['-b', '1'], []))
+    still, drawn = ({r['t']: r for r in count(sys.argv[1], *how)} for how in (['-w', '-b', '1'], ['-w']))        # -w: they were measured with what nobody sees
     print('| # | scene | s | M clocks | costs say | pictures a second | without blur |\n|---|---|---|---|---|---|---|')
     for t, m, without in MEASURED:
         fps = lambda m: HZ / (m * 1e6 + COPY)
