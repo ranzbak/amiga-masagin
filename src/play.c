@@ -3,6 +3,7 @@
 #include "play.h"
 
 enum { GROWN = 1500,                            /* rows of a strip, those where it is cut too; half the points of a ring that is cut */
+       MOST = 4096,                             /* points of a ring; tools/bake.py stops at more */
        SHAPE = 3400, LOOK = 2800, POINT = 350, EDGEROW = 45, PIXEL = 1, MIXED = 3, COPY = 8300, COPYROW = 25,
                                                 /* clocks, about, for what a picture has, and to look whether a shape moves: docs/bench.md */
        BUDGET = 2200000 };                      /* most pictures with copies then still come 20 times a second on the board, where they take a third longer
@@ -19,7 +20,7 @@ typedef struct {
 } View;
 typedef struct { f32 x, y, w; } Corner;         /* before the division */
 
-int play_blur = 4, play_all;
+int play_blur = 4, play_pieces = 2, play_all;
 static f32 abs_(f32 x) { return __builtin_fabsf(x); }
 /* Leftovers of turns by 180 degrees and the like: 0 in effect, but their products become denormal, which a 68060 does not calculate with */
 #define TINY 0x26800000                         /* 2^-50; view_tilted() knows it, too */
@@ -314,18 +315,93 @@ static void ring(const View *v, const s16 *p, int k)
 	feed_end(v->cut);
 }
 static f32 limit(f32 v, f32 a, f32 b) { return v < a ? a : v > b ? b : v; }
-static s16 made_of[2 * GROWN][2];                       /* the ring of what there is of a growing mesh, in mesh points */
+static s16 made_of[MOST][2] __attribute__((aligned(4)));                           /* a ring as it is drawn, where that is not as in the file, in mesh points */
 static void set(s16 *p, f32 x, f32 y) { p[0] = F16((s16)(cut_off(x + 32768.5f) - 32768)); p[1] = F16((s16)(cut_off(y + 32768.5f) - 32768)); }
+
+static f32 slack(const View *v)          /* how far off a mesh point may be, squared */
+{
+	const f32 *const m = v->m, x = to_right * .5f, y = to_low * .5f;
+	const f32 a = m[0] - x * m[6], b = m[3] - y * m[6], c = m[1] - x * m[7], d = m[4] - y * m[7], p = a * a + b * b, q = c * c + d * d;
+	return FINE * FINE * v->near * v->near / (p > q ? p : q);
+}
+
+/* The pieces of a large outline (DatPieces) that are off the picture, or further away than others. A side of the picture is a line over the mesh, and so is any
+   one depth: a * x + b * y + c is how far a mesh point is inside of it, ONE a mesh point, up to 4 of them wrong */
+typedef struct { int a, b, c; } Line;
+enum { ONE = 1 << 14, MOSTLOD = 16 };
+static Line side[PLANES], deep;                         /* those that cross the box; the near plane */
+static int sides, tilts, far_from[MOSTLOD];             /* and where along it, without its c, each level is fine enough */
+static const any32 *level_at[MOSTLOD];
+static int steps(f32 v) { return cut_off(limit(v * (1 / 512.f), -2.4e6f, 2.4e6f)) * 512; }
+static f32 line_at(Line *l, f32 a, f32 b, f32 c)        /* where that is 0. Gives what makes it a distance */
+{
+	const f32 g = a * a + b * b, by = g > 0 ? ONE / __builtin_sqrtf(g) : 0;
+	l->a = cut_off(a * by); l->b = cut_off(b * by); l->c = steps(c * by);
+	return by;
+}
+/* 0: nothing to gain, all of it is on the picture and about as far away; l: the level for its nearest point */
+static int sight(const DatMesh *me, const DatLod *l, const View *v)
+{
+	const f32 *const m = v->m;
+	const int n = me->pieces ? F16(AT(DatPieces, F32(me->pieces))->nlod) : 0, at = l - me->lod;
+	int i;
+	if (!play_pieces || at >= n || n > MOSTLOD || F16(l->npoint) < 16) return 0;
+	sides = tilts = 0;
+	if (BITS(v->x0) >> 31) line_at(side + sides++, m[0], m[1], m[2]);
+	if ((int)BITS(v->x1) > (int)BITS(to_right)) line_at(side + sides++, to_right * m[6] - m[0], to_right * m[7] - m[1], to_right * m[8] - m[2]);
+	if (BITS(v->y0) >> 31) line_at(side + sides++, m[3], m[4], m[5]);
+	if ((int)BITS(v->y1) > (int)BITS(to_low)) line_at(side + sides++, to_low * m[6] - m[3], to_low * m[7] - m[4], to_low * m[8] - m[5]);
+	if (m[6] || m[7]) {
+		const f32 by = line_at(&deep, m[6], m[7], m[8] - DAT_NEAR), k = v->near / __builtin_sqrtf(slack(v));    /* w, for each mesh point it may be off */
+		f32 from, to;
+		if (v->cut & 1 << P_NEAR) side[sides++] = deep;
+		span(&from, &to, m + 6, F16(me->box[0]), F16(me->box[1]), F16(me->box[2]), F16(me->box[3]));
+		tilts = play_pieces > 1 && at + 1 < n && FF(me->lod[at + 1].tol) * k < to;
+		for (i = at + 1; i < n; i++) far_from[i] = steps((FF(me->lod[i].tol) * k - m[8]) * by);
+	}
+	if (!sides && !tilts) return 0;
+	for (i = at; i < n; i++) level_at[i] = AT(any32, F32(me->lod[i].ring) + 2 * (F16(me->lod[i].nring) + 1 & ~1));
+	return n;
+}
+/* the pieces from q on that are a ring, up to the point end of level at: into made_of. Gives how many points; next: the piece after them */
+static int pick(const u16 *q, int n, int at, int end, const u16 **next)
+{
+	any32 *to = (any32 *)made_of;
+	int off = -1, i, k;
+	for (; F16(q[3 + at]) < end; q += 3 + n) {
+		const int x = (s16)F16(q[0]), y = (s16)F16(q[1]), r = (F16(q[2]) + 4) * ONE;
+		COUNT(T_LOOK, 1);
+		for (i = 0; i < sides; i++) if (side[i].a * x + side[i].b * y + side[i].c < -r) break;
+		if (i < sides) {                        /* off the picture. One after the other on the same side: only the first */
+			if (i != off) *to++ = level_at[at][F16(q[3 + at])];
+			off = i;
+			continue;
+		}
+		off = -1; k = at;
+		if (tilts) {
+			const int d = deep.a * x + deep.b * y - r;
+			for (k = n - 1; k > at && d <= far_from[k]; k--) ;
+		}
+		{
+			const any32 *p = level_at[k] + F16(q[3 + k]);
+			for (i = F16(q[6 + n + k]) - F16(q[3 + k]); i; i--) *to++ = *p++;
+		}
+	}
+	*next = q;
+	return to - (any32 *)made_of;
+}
 /* plane: not 0: only where u, a plane over the mesh, is less than g */
 static void outline(const DatMesh *me, const DatLod *l, const View *v, const f32 *plane, f32 g)
 {
 	const u16 *const count = AT(u16, F32(l->ring));
 	const int n = F16(l->nring);
 	const s16 *p = (const s16 *)(count + (n + 1 & ~1));
-	int i, k, j;
+	const int sees = plane ? 0 : sight(me, l, v);
+	const u16 *piece = AT(DatPieces, F32(me->pieces))->piece;
+	int i, k, j, end = 0;
 	goes_by(me, v);
 	for (i = 0; i < n; i++, p += 2 * k) {
-		k = F16(count[i]);
+		k = F16(count[i]); end += k;
 		if (plane) {
 			const f32 a = g - FF(plane[0]), b = FF(plane[1]), c = FF(plane[2]);
 			f32 x0 = F16(p[2 * k - 2]), y0 = F16(p[2 * k - 1]), d0 = a - b * x0 - c * y0;
@@ -338,6 +414,9 @@ static void outline(const DatMesh *me, const DatLod *l, const View *v, const f32
 				x0 = x; y0 = y; d0 = d;
 			}
 			if (to > 2) ring(v, made_of[0], to);
+		} else if (sees) {
+			const int some = pick(piece, sees, l - me->lod, end, &piece);
+			if (some > 2) ring(v, made_of[0], some);
 		} else ring(v, p, k);
 	}
 }
@@ -445,12 +524,6 @@ static void strip(const View *v, const DatRow *r, int n, const f32 *grow, f32 pa
 }
 
 /* -------------------------------------------------------- 4 and 5: detail, colour */
-static f32 slack(const View *v)          /* how far off a mesh point may be, squared */
-{
-	const f32 *const m = v->m, x = to_right * .5f, y = to_low * .5f;
-	const f32 a = m[0] - x * m[6], b = m[3] - y * m[6], c = m[1] - x * m[7], d = m[4] - y * m[7], p = a * a + b * b, q = c * c + d * d;
-	return FINE * FINE * v->near * v->near / (p > q ? p : q);
-}
 static const DatLod *level(const DatMesh *me, const View *v)
 {
 	const f32 most = slack(v);

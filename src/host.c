@@ -1,5 +1,6 @@
 /* The demo on the PC. host DAT FROM TO STEP: a picture each STEP seconds as PPM on stdout. host DAT times < TIMES: at these times.
    host DAT start, host DAT end: the cards. host DAT order: the same pictures whatever was drawn before them.
+   host DAT pieces: the same with whole outlines and without what is off the picture; with -b 1, for points count for the blur.
    host DAT same < TIMES: whether these are the same to the last bit without the shapes that nobody sees.
    host DAT count: what the demo asks of the renderer every 0.5 s, as CSV.
    Before DAT: -b N most copies of a moving shape (4; 1: no blur), -f 4 sample lines a row always, -w the shapes nobody sees, too, -h 320 x 180, -a the same in the colours of AGA */
@@ -64,6 +65,22 @@ static int order(void)
 	fprintf(stderr, "%d of %d pictures depend on what was drawn before\n", bad, 2 * N);
 	return bad != 0;
 }
+/* What is left out of an outline because it is off the picture changes nothing; what is coarser because it is further away changes edges, a little */
+static int pieces(void)
+{
+	enum { N = 400, MOST = 700 };
+	static u8 whole[sizeof out], *const now = (u8 *)out;
+	int i, k, bad = 0;
+	draw_fine = 1;
+	for (i = 0; i < N; i++) {
+		unsigned long all; int off = 0;
+		play_pieces = 0; show(AT(i)); all = sum(); memcpy(whole, out, sizeof out);
+		play_pieces = 1; show(AT(i)); if (sum() != all) { bad++; fprintf(stderr, "%.3f differs\n", AT(i)); }
+		play_pieces = 2; show(AT(i)); for (k = 0; k < (int)sizeof out; k++) off += abs(now[k] - whole[k]) > 48;
+		if (off > MOST) { bad++; fprintf(stderr, "%.3f: %d colours of pixels are off\n", AT(i), off); }
+	}
+	return bad != 0;
+}
 /* with what nobody sees and without it (tools/hide.c) */
 static int same(void)
 {
@@ -80,7 +97,7 @@ static int same(void)
 int main(int n, char **argv)
 {
 	static const char *const names[T_N] = { "shapes", "rings", "points", "edges", "lefts", "shapebands", "pieces", "crossings", "clamped", "rows", "blocks", "quiet", "busy",
-		"fullruns", "blendruns", "fullpx", "blendpx", "blendnew", "ramppx", "rampblendpx", "hits", "tilted", "masked", "chunks", "stillpx", "stillblendpx", "views" };
+		"fullruns", "blendruns", "fullpx", "blendpx", "blendnew", "ramppx", "rampblendpx", "hits", "tilted", "masked", "chunks", "stillpx", "stillblendpx", "views", "looks" };
 	int w = 640, i; long size;
 	const char *what;
 	FILE *f;
@@ -104,6 +121,7 @@ int main(int n, char **argv)
 	what = argv[1];
 	if (!strcmp(what, "start") || !strcmp(what, "end")) { play_card(*what == 'e', row); check(what, 0); ppm(); }
 	else if (!strcmp(what, "order")) return order();
+	else if (!strcmp(what, "pieces")) return pieces();
 	else if (!strcmp(what, "same")) return same();
 	else if (!strcmp(what, "times")) { float t; while (scanf("%f", &t) == 1) { show(t); ppm(); } }
 	else if (!strcmp(what, "count")) {

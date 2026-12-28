@@ -17,6 +17,7 @@ CHUNK = 60 * STEP               # for one call of a worker
 END = (int(474.46 * HZ) // STEP + 1) * STEP     # the song's length
 SCENE = 64 * 60 / 130
 RAMP_ERR = 8 / 255
+PIECE = 32                      # points of a ring, about, that have their own level of detail
 PLACE = 0.125                   # pixels, and
 TINT = 2 / 255                  # differences of colour, that may be between two records
 OPAQUE = 0.996                  # alpha from here on is 1 in 8 bits
@@ -48,12 +49,10 @@ def rings(q, f):
     first = dict(zip(pt[::-1].tolist(), range(len(pt) - 1, -1, -1)))
     return [np.array([first[p] for p in r]) for r in out if len(r) > 2]
 
-def weights(r):
-    """per point of a ring the tolerance up to which it must stay (Douglas-Peucker)"""
-    r = r.astype(float); n = len(r)
-    i = int(((r - r.mean(0)) ** 2).sum(1).argmax()); r = np.roll(r, -i, 0); k = int(((r - r[0]) ** 2).sum(1).argmax())
-    r = np.r_[r, r[:1]]; w = np.zeros(n + 1); w[[0, k, n]] = np.inf
-    todo = [(0, k, np.inf), (k, n, np.inf)]
+def weights(r, stay):
+    """per point of a ring the tolerance up to which it must stay (Douglas-Peucker). stay: those that always do, in order, the first point is one"""
+    r = np.r_[r, r[:1]].astype(float); stay = [*stay, len(r) - 1]; w = np.zeros(len(r)); w[stay] = np.inf
+    todo = [(a, b, np.inf) for a, b in zip(stay, stay[1:])]
     while todo:
         a, b, most = todo.pop()
         if b - a < 2: continue
@@ -61,17 +60,46 @@ def weights(r):
         dist = np.hypot(*(p - np.outer(np.clip(p @ d / l, 0, 1), d) if l else p).T)
         m = int(dist.argmax()); w[a + 1 + m] = most = min(most, dist[m])
         todo += [(a, a + 1 + m, most), (a + 1 + m, b, most)]
-    return np.roll(w[:n], i)
+    return w[:-1]
+
+def pieces_of(r):
+    """a ring, from another of its points on; where its pieces begin, at points that stay long anyway; and its weights: these points stay in every level"""
+    r = np.roll(r, -int(((r - r.mean(0)) ** 2).sum(1).argmax()), 0); w = weights(r, [0, int(((r - r[0]) ** 2).sum(1).argmax())]); at = [0]
+    while len(r) - at[-1] > 2 * PIECE: n = at[-1] + PIECE // 2; at.append(n + int(w[n:n + PIECE].argmax()))
+    return r, at, weights(r, at) if len(at) > 1 else w
+
+def thick(q, a, tol, box):
+    """what is left of a ring, its sides moved out or in until it has the area a again, but not out of the box of the mesh; of two points a rectangle"""
+    p = q.astype(float); d = np.roll(p, -1, 0) - p; l = np.hypot(*d.T)
+    if len(q) == 2:
+        h = np.array([d[0, 1], -d[0, 0]]) * a / (2 * l[0] ** 2); p = np.array([p[0] + h, p[1] + h, p[1] - h, p[0] - h])
+        return np.clip(np.round(p), *box).astype(np.int64)
+    n = np.c_[d[:, 1], -d[:, 0]] / np.maximum(l, 1e-9)[:, None]; m = n + np.roll(n, 1, 0); m /= np.maximum((m ** 2).sum(1) / 2, .5)[:, None]
+    by = (a - area(p)) / l.sum()
+    return np.clip(np.round(p + m * by), *box).astype(np.int64) if abs(by) <= tol / 2 else q
 
 def levels(rs):
-    """detail levels: the tolerance doubles; a ring keeps its area within 5 %, or thin lines and dots would vanish"""
-    ws = [weights(r) for r in rs]; ar = [area(r) for r in rs]; now = rs; out = [(0, rs)]; tol = 1
+    """detail levels: the tolerance doubles; a ring keeps its area within 5 %, or thin lines and dots would vanish. Of each its tolerance, its rings and where
+    the pieces begin, None if it has none; and the circles the pieces lie in"""
+    p = np.concatenate(rs); rs, at, ws = zip(*map(pieces_of, rs)); ar = [area(r) for r in rs]; now = list(rs); keep = [np.ones(len(r), bool) for r in rs]; out = []; tol = 1; circles = []
+    def add(t):
+        n = np.cumsum([0] + [len(r) for r in now]); out.append((t, list(now), [n[i] + int(k[:x].sum()) for i, k in enumerate(keep) for x in at[i]] + [int(n[-1])]))
+    add(0)
     while tol < 32768:
-        new = [r[w > tol] for r, w in zip(rs, ws)]
-        now = [n if len(n) > 2 and abs(area(n) - a) <= 0.05 * abs(a) else old for n, a, old in zip(new, ar, now)]
-        if sum(map(len, now)) <= 0.75 * sum(map(len, out[-1][1])): out.append((tol, now))
+        for i, (r, w, a) in enumerate(zip(rs, ws, ar)):
+            k = w > tol; n = r[k]
+            if len(at[i]) == 1 and len(n) > 1: n = thick(n, a, tol, (p.min(0), p.max(0)))
+            if len(n) > 2 and len(n) < len(now[i]) and abs(area(n) - a) <= 0.05 * abs(a): now[i] = n; keep[i] = k
+        if sum(map(len, now)) < sum(map(len, out[-1][1])): add(tol)
         tol *= 2
-    return out
+    half = np.ptp(p, 0) / 2; a = sum(ar)
+    if sum(map(len, now)) > 8 and abs(a) >= 1:      # where all of it is about a pixel: a rectangle as large
+        x, y = half * min(1, np.sqrt(abs(a) / 4 / half.prod())); box = np.array([(-x, -y), (x, -y), (x, y), (-x, y)])[::1 if a > 0 else -1]
+        out.append((half.max() / 2, [np.round((p.min(0) + p.max(0)) / 2 + box).astype(np.int64)], None))
+    for r, x in zip(rs, at):
+        for a, b in zip(x, x[1:] + [len(r)]):
+            q = np.r_[r, r[:1]][a:b + 1]; m = np.round((q.min(0) + q.max(0)) / 2).astype(int); circles.append((*m, int(np.ceil(np.hypot(*(q - m).T).max()))))
+    return out, circles
 
 def ramp(p, c):
     """the linear colour ramp through colours c at points p, and its worst error"""
@@ -145,8 +173,9 @@ def growth(q, uv, f):
     return [way_along(np.c_[p[s[:, 0], :2], p[s[:, 2], :3]]) for s in map(np.array, strips)]
 
 def mesh(o, scale, rs, fine, hsla, hard=0, ramp=None, grow=None):
-    p = np.concatenate(rs)
-    return NS(fine=fine, ox=o[0], oy=o[1], scale=scale, hard=hard, ramp=ramp, grow=grow, hsla=hsla, box=(*p.min(0), *p.max(0)), lods=[(0, rs)] if hard else levels(rs))
+    assert max(map(len, rs)) <= 4096                # src/play.c
+    p = np.concatenate(rs); lods, circles = ([(0, rs, None)], None) if hard else levels(rs)
+    return NS(fine=fine, ox=o[0], oy=o[1], scale=scale, hard=hard, ramp=ramp, grow=grow, hsla=hsla, box=(*p.min(0), *p.max(0)), lods=lods, circles=circles)
 
 def convert(me, grows):
     """a model's mesh -> meshes for the file"""
@@ -178,13 +207,17 @@ def write(path, ents, finest, recs, keys, cards):
     for _, ms in ents:
         for me in ms:
             if id(me) in at: continue
-            lods = me.lods[max([i for i, l in enumerate(me.lods) if l[0] * me.scale * need[id(me)] < datview.TOL], default=0):]; head = b''
-            for tol, rs in lods:
+            lods = []; head = b''
+            for l in me.lods[max([i for i, l in enumerate(me.lods) if l[0] * me.scale * need[id(me)] < datview.TOL], default=0):]:     # of these, those that save something
+                if not lods or sum(map(len, l[1])) <= 0.75 * sum(map(len, lods[-1][1])): lods.append(l)
+            for tol, rs, _ in lods:
                 n = [len(r) for r in rs]; b = np.array(n, '>u2').tobytes()
                 head += struct.pack('>fHHI', tol, len(rs), sum(n), add('outlines', b + bytes(-len(b) % 4) + np.concatenate(rs).astype('>i2').tobytes()))
             r = add('ramps', me.ramp.astype('>f4').tobytes()) if me.ramp is not None else 0; t = 0
             if me.grow is not None: t = add('growing', growing(me.grow))
-            at[id(me)] = add('meshes', struct.pack('>HH3f4h4f2I', me.hard, len(lods), me.ox, me.oy, me.scale, *me.box, *me.hsla, r, t) + head)
+            first = [l[2] for l in lods if l[2]]; p = 0
+            if first and first[0][-1] >= PIECE: p = add('pieces', struct.pack('>HH', len(first), 0) + (np.c_[np.r_[me.circles, [(0, 0, 0)]], np.array(first).T] & 65535).astype('>u2').tobytes())
+            at[id(me)] = add('meshes', struct.pack('>HH3f4h4f3I', me.hard, len(lods), me.ox, me.oy, me.scale, *me.box, *me.hsla, r, t, p) + head)
     lists = {}
     for _, ms in ents:
         l = tuple(at[id(me)] for me in ms)
@@ -193,7 +226,7 @@ def write(path, ents, finest, recs, keys, cards):
     for (e, t), (then, r) in sorted(recs.items(), reverse=True): at[e, t] = add('records', struct.pack('>fI', t / HZ, at.get((e, then), 0)) + r)
     def key(bg, rs): return add('keys', struct.pack('>3BxHxx%dI' % len(rs), *np.round(np.clip(bg, 0, 1) * 255).astype(int), len(rs), *[at[r] for r in rs]))
     index = add('keys', b''.join(struct.pack('>fI', t / HZ, key(*keys[t])) for t in sorted(keys))); cards = [key(*c) for c in cards]
-    out[:32] = struct.pack('>8I', 0x4d534733, len(out), len(keys), index, len(ents), table, *cards)
+    out[:32] = struct.pack('>8I', 0x4d534734, len(out), len(keys), index, len(ents), table, *cards)
     with open(path + '.tmp', 'wb') as f: f.write(out)
     _o.replace(path + '.tmp', path)
     return size

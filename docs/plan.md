@@ -274,7 +274,8 @@ Amiga:  load both -> music time t -> two records of each shape -> interpolate ->
 writes `masagin.dat`:
 - per mesh its **outline** as closed rings of 16-bit points, in several detail levels (each level drops points
   that deviate less than its tolerance; the Amiga takes the coarsest level whose tolerance is under 0.35 pixel at
-  the current scale), its HSLA colour, and its flags;
+  the current scale), its HSLA colour, and its flags. Large ones are cut into pieces of some 32 points: of those off
+  the picture one point is enough, and where a mesh is tilted each has its own level;
 - for the meshes of growable entities also how u and v go over them: rows from side to side, or a plane;
 - for meshes with vertex colours a **linear colour ramp** (three anchor points with a colour each). A mesh that
   one ramp does not fit within 8/255 is split by the tool into connected pieces that do fit; a piece can be as

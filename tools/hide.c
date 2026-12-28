@@ -28,8 +28,9 @@ static int note(int shape, int mesh) { return from[shape < 0 ? MAXSHAPE : shape]
 
 enum { CELL = 2, CW = MAXW / CELL, CH = MAXH / CELL,    /* pixels of 640x360 */
        MESHES = 1000, STEPS = 16, PARTS = 4 };         /* of a key; most steps between two cuts; keys made of one */
-/* Pixels that are added to D: an outline is up to .35 off at 640x360 and .7 at 320x180, where a cell is a pixel and a hard edge goes to a whole one, 1.25 more */
-#define NEARBY 3.
+/* Pixels that are added to D: an outline is up to .35 off, and half of that where it got its area back (thick() in tools/bake.py), here at 640x360. In the player
+   at 320x180 it is twice that, or 1.4 where all of a mesh is a rectangle; and there a cell is a pixel and a hard edge goes to a whole one, 1.25 more */
+#define NEARBY 3.5
 #define FAR_ 4.                                         /* pixels a step should not go beyond; with 2 as much is found */
 
 typedef struct { double m[9]; double box[4]; float grow[4], col[7]; int near, grows, clear, dark; } Place;       /* m: from a mesh point to pixels; near: goes through the near plane */
@@ -145,7 +146,7 @@ static f32 when[100000]; static char last[100000]; static int nwhen;    /* the s
 static void count(const DatKey *k, int *lines)
 {
 	int size, i, j;
-	lines[0] = lines[1] = -1;
+	lines[0] = lines[1] = -1; play_pieces = 2;              /* what it costs is for the player's points */
 	for (i = 0; i < nmesh; i++) alone[i] = 1;
 	for (j = 0; j < nwhen; j++) for (size = 0; size < 2; size++) if (lines[size]) {
 		static int n[MESHES]; int most;
@@ -196,6 +197,7 @@ static void find(int key_, f32 start, f32 till, Found *out)
 	count(k, lines);
 	out->lines = lines[0] | lines[1] << 4;
 	if (!out->lines) return;
+	play_pieces = 0;                                        /* what is off the picture may come in within D */
 	for (i = 0; i < nmesh; i++) hidden[i] = !(flags[i] & V_ZWRITE) || !(flags[i] & V_COLOR) && flags[i] & V_ZREAD;
 	draw_w = MAXW; draw_h = MAXH;
 	look(k, when[0], at[0]);
