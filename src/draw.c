@@ -9,7 +9,7 @@ enum { TALL = 32,                               /* sample lines from which an ed
 typedef struct { int x, dx; s16 y, end; u16 next; s16 w; } Edge;        /* x: 16.16 on sample line y; dx: a line; end: the line after its last */
 typedef u32 __attribute__((may_alias)) any32;   /* two cells, four marks, two pixels */
 
-int draw_w, draw_h, draw_rows, draw_npoint, draw_lost, ammx;
+int draw_w, draw_h, draw_rows, draw_npoint, draw_lost, draw_fine, ammx;
 
 #ifdef HOST
 long tally[T_N];
@@ -521,7 +521,7 @@ void draw_end(Row out)
 {
 	static void (*const add[3])(int, s16 *, u8 *) = { edges0, edges1, edges2 };
 	int b, y, i, k;
-	set_up(blurred || draw_rows <= ROWS4 ? 2 : draw_rows <= ROWS2 ? 1 : 0);
+	set_up(blurred || draw_fine || draw_rows <= ROWS4 ? 2 : draw_rows <= ROWS2 ? 1 : 0);
 	for (b = 0; b < (draw_h + BAND - 1) / BAND; b++) {
 		const int top = b * BAND;
 		Shape *s = shape;

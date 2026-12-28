@@ -8,7 +8,7 @@ typedef struct { int x, y; } Pt;                /* a pixel is PIX; within +- GUA
 enum { MAXW = 640, MAXH = 360, LPIX = 5, PIX = 1 << LPIX, GUARD = 128000,
        LBAND = 3, BAND = 1 << LBAND,            /* rows of a band; what depends on it is worked out from it */
        STRIDE = MAXW + 8, MARKS = STRIDE / 4 + 2,       /* cells and marks a row, for 320 pixels, too: src/lines.S and ammx.S know them */
-       MAXSHAPE = 1500, MAXPOINT = 64000, MAXRING = 16000, MAXEDGE = 60000, MAXHEAD = MAXSHAPE * 6 + 128 * (MAXH / BAND + 2) };
+       MAXSHAPE = 1000, MAXPOINT = 48000, MAXRING = 10000, MAXEDGE = 32000, MAXHEAD = MAXSHAPE * 4 + 128 * (MAXH / BAND + 2) };
 enum { OPAQUE, ALPHA, ADD, SUB, INVERT, MULTIPLY };
 enum { D_CLEAR = 1,                             /* not a shape: the mask is empty from here on. It is full where a picture begins */
        D_WRITE = 2, D_READ = 4,                 /* the shape is added to the mask; is drawn only where the mask is */
@@ -17,7 +17,7 @@ enum { D_CLEAR = 1,                             /* not a shape: the mask is empt
 
 /* DRAW_MEM bytes on a multiple of 16; 640 x 360 or 320 x 180. Again between two pictures for another size: cheap, and mem may be 0 then */
 void draw_init(void *mem, int w, int h);
-#define DRAW_BAND (BAND * (MAXW * 2 + STRIDE * 2 + MARKS + MAXW) + 32)
+#define DRAW_BAND (BAND * (MAXW * 2 + STRIDE * 2 + MARKS + MAXW) + 47 & ~15)
 #define DRAW_MEM (DRAW_BAND + MAXHEAD * 2 + MAXRING * 2 + MAXPOINT * 8 + MAXEDGE * 16 + 64)
 void draw_begin(u32 back);                      /* colours are RGB565 */
 int draw_shape(int mode, int flags, u32 colour, int alpha);     /* alpha 0 to 256; gives its number, or -1: no room */
@@ -33,6 +33,7 @@ extern int draw_w, draw_h;
 extern int draw_rows, draw_npoint;              /* so far: rows crossed by edges, points */
 extern int draw_lost;                           /* shapes and rings that found no room */
 extern int ammx;
+extern int draw_fine;                           /* 1: 4 sample lines a row whatever is in the picture, for tests */
 
 #ifdef HOST                     /* what a picture is made of, counted as tools/bench/host.c does */
 enum { T_SHAPE, T_RING, T_POINT, T_EDGE, T_LEFT, T_SHAPEBAND, T_PIECE, T_CROSS, T_CLAMP, T_LEFTROW, T_ROW, T_BLOCK, T_QUIET, T_CELL,

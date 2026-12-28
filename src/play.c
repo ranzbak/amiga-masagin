@@ -2,8 +2,9 @@
 #include "data.h"
 #include "play.h"
 
-enum { BLURPOINTS = 4000, BLURROWS = 23500,     /* a picture with more points than this gets 2 copies, one with 3 times as many none, nor one with more rows */
-       GROWPOINTS = 5000 };
+enum { GROWPOINTS = 5000,                       /* of one mesh */
+       POINT = 250, EDGEROW = 200, COPYPOINT = 220, COPYROW = 80,       /* clocks on the board, about, for what a picture has and what copies add */
+       BUDGET = 4700000 };                      /* so many leave 15 pictures a second: more than this, and there are fewer copies, or none */
 #define FINE   (.35f * PIX)                     /* how far off an outline may be */
 #define SOFT   .5f                              /* grow[2] less than this: the end of the shape is soft */
 #define STEP   (1.5f / 3840)                    /* s: two records closer than this are a jump */
@@ -20,7 +21,7 @@ int play_blur = 4;
 static f32 abs_(f32 x) { return __builtin_fabsf(x); }
 static const u8 *file;
 #define AT(type, offset) ((const type *)(file + (offset)))
-static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; } drawn[MAXSHAPE];     /* the shapes at t; mesh 0: not to be blurred */
+static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int points, rows, copies; } drawn[MAXSHAPE];     /* the shapes at t; mesh 0: not to be blurred */
 static int ndrawn;
 
 int play_init(const void *dat, unsigned long size, void *(*big)(unsigned long), int w, int h)
@@ -380,6 +381,7 @@ static void points(const DatMesh *me, const DatLod *l, const State *s, const Vie
 }
 static void shape(int mode, int flags, const f32 *c, const f32 *plane, const DatRec *rec, const DatMesh *me, const DatLod *l, const State *s, const View *v)
 {
+	const int before = draw_npoint, rows = draw_rows;
 	int k;
 	const int alpha = (int)(c[3] * 256 + .5f), i = draw_shape(mode == ALPHA && alpha > 254 ? OPAQUE : mode, flags, to_565(c), alpha);
 	if (i < 0) return;
@@ -390,6 +392,7 @@ static void shape(int mode, int flags, const f32 *c, const f32 *plane, const Dat
 		draw_again(i, 4);
 		for (k = 0; k < 4; k++) if (view(&w, s, me, draw_down(4, k))) points(me, l, s, &w, k * .25f - .375f);
 	} else points(me, l, s, v, 0);
+	drawn[i].points = draw_npoint - before; drawn[i].rows = draw_rows - rows;
 	if (plane) draw_ramp(plane);
 }
 /* split: other shapes of the entity are in pieces. The facets of the gems lie side by side like pieces, and some of them are a shape of their own */
@@ -448,42 +451,53 @@ static void picture(const DatKey *k, u32 back, f32 t)
 }
 
 /* Motion blur: what moves by more than 2 pixels while the original's shutter is open is drawn as 2 or 4 copies, each where the shape is at
-   its moment; they share the sample lines of a row. A jump shows as copies on both sides of it. Whether there is time for that goes by what the
-   picture has at t. Not for shapes with a ramp: soft copies of its pieces would show their seams */
+   its moment; they share the sample lines of a row. A jump shows as copies on both sides of it. Not for shapes with a ramp: soft copies of its
+   pieces would show their seams */
+static State then[6];                                   /* a record at the moments of 4 copies, of 2 */
+static void moments(const DatKey *before, const DatRec *rec, f32 t)
+{
+	static const f32 at[6] = { -.375f, -.125f, .125f, .375f, -.25f, .25f };
+	const DatRec *a = rec;
+	int i;
+	for (i = F16(before->nrec); i--; ) if (AT(DatRec, F32(before->rec[i]))->ent == rec->ent) a = AT(DatRec, F32(before->rec[i]));
+	for (i = 0; i < 6; i++) state_at(then + i, t + at[i] * DAT_EXPO < FF(rec->t) ? a : rec, t + at[i] * DAT_EXPO);
+}
+static int copies(const DatMesh *me)
+{
+	View v, w;
+	f32 far_ = 0;
+	int k;
+	view(&v, then, me, 0); view(&w, then + 3, me, 0);
+	for (k = 0; k < 12; k += 3) {
+		const f32 a = 1 / (v.corner[k + 2] > DAT_NEAR ? v.corner[k + 2] : DAT_NEAR), b = 1 / (w.corner[k + 2] > DAT_NEAR ? w.corner[k + 2] : DAT_NEAR);
+		const f32 x = abs_(v.corner[k] * a - w.corner[k] * b), y = abs_(v.corner[k + 1] * a - w.corner[k + 1] * b);
+		if (x > far_) far_ = x;
+		if (y > far_) far_ = y;
+	}
+	if (then[0].bits & then[3].bits & D_GROW) far_ += abs_(then[3].grow[0] - then[0].grow[0]) * (v.x1 - v.x0 + v.y1 - v.y0);
+	k = far_ > .75f * 4 * PIX ? 4 : far_ > .75f * 2 * PIX ? 2 : 1;          /* from the first of 4 to the last is 3/4 of the exposure */
+	return k == 2 && then[3].bits & D_GROW && then[3].grow[2] < SOFT ? 4 : k;
+}
 static void blur(const DatKey *before, f32 t)
 {
-	static const f32 moments[6] = { -.375f, -.125f, .125f, .375f, -.25f, .25f };     /* of 4 copies, of 2 */
-	static State then[6];
-	const int most = draw_rows > BLURROWS || draw_npoint > 3 * BLURPOINTS ? 1 : draw_npoint > BLURPOINTS && play_blur > 2 ? 2 : play_blur;
 	const DatRec *rec = 0;
-	int i, j = 0, k, copies;
-	if (most < 2) return;
-	for (i = 0; i < ndrawn; i++) {
-		const DatMesh *const me = drawn[i].mesh;
-		View v, w;
-		f32 far_ = 0;
-		if (!me) continue;
-		if (drawn[i].rec != rec) {
-			const DatRec *a = rec = drawn[i].rec;
-			while (j < F16(before->nrec) && F16(AT(DatRec, F32(before->rec[j]))->ent) < F16(rec->ent)) j++;
-			if (j < F16(before->nrec) && AT(DatRec, F32(before->rec[j]))->ent == rec->ent) a = AT(DatRec, F32(before->rec[j]));
-			for (k = 0; k < 6; k++) { const f32 at = t + moments[k] * DAT_EXPO; state_at(then + k, at < FF(rec->t) ? a : rec, at); }
-		}
-		view(&v, then, me, 0); view(&w, then + 3, me, 0);
-		for (k = 0; k < 12; k += 3) {
-			const f32 a = 1 / (v.corner[k + 2] > DAT_NEAR ? v.corner[k + 2] : DAT_NEAR), b = 1 / (w.corner[k + 2] > DAT_NEAR ? w.corner[k + 2] : DAT_NEAR);
-			const f32 x = abs_(v.corner[k] * a - w.corner[k] * b), y = abs_(v.corner[k + 1] * a - w.corner[k + 1] * b);
-			if (x > far_) far_ = x;
-			if (y > far_) far_ = y;
-		}
-		if (then[0].bits & then[3].bits & D_GROW) far_ += abs_(then[3].grow[0] - then[0].grow[0]) * (v.x1 - v.x0 + v.y1 - v.y0);
-		copies = far_ > .75f * 4 * PIX && most > 2 ? 4 : far_ > .75f * 2 * PIX ? 2 : 1;           /* from the first of 4 to the last is 3/4 of the exposure */
-		if (copies == 2 && then[3].bits & D_GROW && then[3].grow[2] < SOFT) copies = most;
-		if (copies == 1) continue;
-		draw_again(i, copies);
-		for (k = 0; k < copies; k++) {
-			const State *const s = then + (copies == 2 ? 4 : 0) + k;
-			if (view(&v, s, me, draw_down(copies, k))) points(me, drawn[i].lod, s, &v, s->grow[2] < SOFT ? (k + .5f) / copies - .5f : 0);
+	const int n = ndrawn;
+	int cost2 = draw_npoint * POINT + draw_rows * EDGEROW, cost4 = cost2, most = play_blur, i, k;
+	for (i = 0; i < n; i++) if (drawn[i].mesh) {
+		if (drawn[i].rec != rec) moments(before, rec = drawn[i].rec, t);
+		if ((k = drawn[i].copies = copies(drawn[i].mesh)) == 1) continue;
+		cost2 += drawn[i].points * 2 * COPYPOINT + drawn[i].rows * COPYROW; cost4 += drawn[i].points * k * COPYPOINT + drawn[i].rows * COPYROW;
+	}
+	if (cost4 > BUDGET && most > 2) most = 2;
+	if (cost2 > BUDGET) return;
+	for (i = 0, rec = 0; i < n; i++) if (drawn[i].mesh && (k = drawn[i].copies < most ? drawn[i].copies : most) > 1) {
+		const int all = k;
+		View v;
+		if (drawn[i].rec != rec) moments(before, rec = drawn[i].rec, t);
+		draw_again(i, all);
+		for (k = 0; k < all; k++) {
+			const State *const s = then + (all == 2 ? 4 : 0) + k;
+			if (view(&v, s, drawn[i].mesh, draw_down(all, k))) points(drawn[i].mesh, drawn[i].lod, s, &v, s->grow[2] < SOFT ? (k + .5f) / all - .5f : 0);
 		}
 	}
 }

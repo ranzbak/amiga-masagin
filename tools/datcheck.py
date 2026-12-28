@@ -15,6 +15,14 @@ def start(path):
     global dat, world
     dat = datview.Dat(path); world = engine.World()
 
+def standard(path):
+    """the 96 times"""
+    dat = datview.Dat(path); times = []
+    for t in np.add(cmpvideo.TIMES, cmpvideo.SCENE / 12):
+        near = [(b.t - a.t, a.t) for a, b in dat.pairs(dat.keys[np.searchsorted(dat.times, t, 'right') - 1], t) if b and b.t - a.t > 1e-3]
+        d, a = min(near, default=(0, t)); times.append(a + d / 2)
+    return cmpvideo.TIMES + times
+
 def check(t):
     a, b = datview.picture(dat, t).astype(int), dump.picture(world, t).astype(int); d = abs(a - b)
     Image.fromarray(np.hstack((a, b, np.minimum(d * 8, 255))).astype(np.uint8)).save(os.path.join(OUT, '%07.3f.png' % t))
@@ -22,13 +30,7 @@ def check(t):
 
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
-    times = [float(t) for t in sys.argv[2:]]
-    if not times:
-        dat = datview.Dat(sys.argv[1])
-        for t in np.add(cmpvideo.TIMES, cmpvideo.SCENE / 12):
-            near = [(b.t - a.t, a.t) for a, b in dat.pairs(dat.keys[np.searchsorted(dat.times, t, 'right') - 1], t) if b and b.t - a.t > 1e-3]
-            d, a = min(near, default=(0, t)); times.append(a + d / 2)
-        times = cmpvideo.TIMES + times
+    times = [float(t) for t in sys.argv[2:]] or standard(sys.argv[1])
     with multiprocessing.Pool(2, start, sys.argv[1:2]) as pool:
         rows = []; print('%8s %10s %22s' % ('time', 'difference', '% of pixels off by >32'))
         for r in pool.imap(check, times):

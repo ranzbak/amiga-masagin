@@ -1,7 +1,7 @@
 /* The demo on the PC. host DAT FROM TO STEP: a picture each STEP seconds as PPM on stdout. host DAT times < TIMES: at these times.
    host DAT start, host DAT end: the cards. host DAT order: the same pictures whatever was drawn before them.
    host DAT count: what the demo asks of the renderer every 0.5 s, as CSV.
-   Before DAT: -b N most copies of a moving shape (4; 1: no blur), -h 320 x 180, -a the same in the colours of AGA */
+   Before DAT: -b N most copies of a moving shape (4; 1: no blur), -f 4 sample lines a row always, -h 320 x 180, -a the same in the colours of AGA */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +73,7 @@ int main(int n, char **argv)
 	void *dat;
 	for (argv++; *argv && **argv == '-'; argv++) switch (argv[0][1]) {
 	case 'b': play_blur = atoi(*++argv); break;
+	case 'f': draw_fine = 1; break;
 	case 'a': aga = 1; aga_init();          /* and */ __attribute__((fallthrough));
 	case 'h': w = 320;
 	}
