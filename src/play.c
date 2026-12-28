@@ -99,8 +99,8 @@ static f32 inside(int plane, const Corner *c)
 /* A ring goes point by point through the planes that cut it; what is left comes out as points of the shape */
 static struct { Corner first, last; f32 d0, d; int any; } cut[PLANES];
 static int cut_n;
-static Corner inner;                            /* the last point, if inner_: all planes let it through and do not know of it yet */
-static int inner_;
+static Corner late;                             /* the last point, if late_: the planes do not know of it yet */
+static int late_, stop = -1;                    /* the plane that stopped it, PLANES: none did; -1: there was none */
 static void feed(int planes, int i, const Corner *c);
 static void between(int planes, int i, const Corner *a, f32 da, const Corner *b, f32 db)        /* always from the point inside: two triangles with this edge get the same */
 {
@@ -132,19 +132,20 @@ static void feed(int planes, int i, const Corner *c)            /* through plane
 static void tell(int planes)
 {
 	int i;
-	if (inner_) for (i = 0; i < PLANES; i++) if (planes >> i & 1) { cut[i].last = inner; cut[i].d = inside(i, &inner); }
-	inner_ = 0;
+	if (late_) for (i = 0; i < PLANES && i <= stop; i++) if (planes >> i & 1) { cut[i].last = late; cut[i].d = inside(i, &late); }
+	late_ = 0;
 }
-/* The next point. Most lie inside of all planes, as the one before did: nothing is cut between them. 1: it does */
+/* The next point. Most lie inside of all planes or outside of the same one as the one before did: nothing is cut between them. 1: inside */
 static int feed_in(int planes, const Corner *c)
 {
-	static int was;                         /* inside, the one before */
-	const f32 far_ = GUARD * c->w;
-	const int in = c->w > DAT_NEAR && c->x < far_ && c->x > -far_ && c->y < far_ && c->y > -far_ && (!(planes >> P_ENDS) || (c->d[0] > 0 && c->d[1] > 0));
-	if (in && was && cut_n) { put(c); inner = *c; inner_ = 1; return 1; }
-	tell(planes);
-	feed(planes, 0, c);
-	return was = in;
+	const f32 far_ = GUARD * c->w, near = DAT_NEAR;
+	const int at = (int)BITS(c->w) <= (int)BITS(near) ? P_NEAR : SIZE(c->x) >= BITS(far_) ? P_LEFT + !(BITS(c->x) >> 31) : SIZE(c->y) >= BITS(far_) ? P_TOP + !(BITS(c->y) >> 31) :
+		!(planes >> P_ENDS) ? PLANES : (int)BITS(c->d[0]) <= 0 ? P_ENDS : (int)BITS(c->d[1]) <= 0 ? P_ENDS + 1 : PLANES;
+	if (at == stop && (at == PLANES || planes >> at & 1)) {
+		if (at == PLANES) put(c);
+		late = *c; late_ = 1;
+	} else { tell(planes); feed(planes, 0, c); stop = at; }
+	return at == PLANES;
 }
 static void feed_end(int planes)
 {
@@ -155,7 +156,7 @@ static void feed_end(int planes)
 		cut[i].any = 0;
 	}
 	if (cut_n > 2) draw_ring(cut_n);
-	cut_n = 0;
+	cut_n = 0; stop = -1;
 }
 
 INLINE void reach(View *v, f32 x, f32 y, f32 w)
@@ -289,7 +290,7 @@ static void outline(const DatMesh *me, const DatLod *l, const View *v)
 			if (some) {
 				if (!cut_n) { corner(&c, m, F16(p[0]), F16(p[1])); feed_in(v->cut, &c); cut_n = 0; }    /* the ring's first point */
 				cut_n += some; k -= some; p += 2 * some;
-				corner(&inner, m, F16(p[-2]), F16(p[-1])); inner_ = 1;
+				corner(&late, m, F16(p[-2]), F16(p[-1])); late_ = 1;
 			}
 			for (some = 0; k && !some; k--, p += 2) { corner(&c, m, F16(p[0]), F16(p[1])); some = feed_in(v->cut, &c); }
 			if (!k || !(to = draw_room(cut_n + k))) break;
