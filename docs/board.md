@@ -1,0 +1,41 @@
+# Runs on the board
+
+All on 2026-12-28, core image p8a (AP68080 at 113.44 MHz), AMMX, by Paul, read from photos of `Masagin STATS`. Pictures a second / drawing, ms / copying, ms.
+
+| run | 1 | 2 | 3 |
+|---|---|---|---|
+| program, bytes | 99384 | 120824 | 120824 |
+| commit | before a0ff4ea | a0ff4ea | a0ff4ea |
+| screen | RTG 640x360 | RTG 640x360 | AGA 320x180 |
+| sound | Toccata 16 bit stereo++ | the same | Paula, OS off |
+| blur, budget | yes, older rule | 5.5 M | 5.5 M |
+| **whole demo** | **11.3** / 69.2 / 18.3 | **14.3** / 50.5 / 18.8 | **18.0** / 31.8 / 23.7 |
+| plain writes, MB/s | 36.7 | 36.7 | 5.8 |
+| sound read, decoded, s | 40.3, 20.5 | 40.4, 20.4 | 35.7, 26.1 |
+| flutepart | 8.3 / 102.7 / 16.5 | 13.3 / 57.3 / 17.2 | 17.9 / 35.7 / 20.0 |
+| bellydub | 5.2 / 174.8 / 17.5 | 9.1 / 92.0 / 17.3 | 10.7 / 72.0 / 20.8 |
+| mysticdub | 4.9 / 181.7 / 22.8 | 7.8 / 104.6 / 23.1 | 11.1 / 63.2 / 26.9 |
+| stallingangle | 10.4 / 75.5 / 20.4 | 14.1 / 49.0 / 21.0 | 18.5 / 28.0 / 26.0 |
+| sidrevival | 6.8 / 124.8 / 22.3 | 9.8 / 79.7 / 21.4 | 14.1 / 44.1 / 26.5 |
+| betterland | 9.8 / 82.1 / 19.5 | 13.4 / 55.4 / 18.8 | 19.8 / 27.2 / 23.2 |
+| sugarfairy | 9.7 / 83.8 / 18.6 | 13.0 / 56.8 / 19.1 | 16.6 / 37.0 / 23.2 |
+| itsallright | 25.3 / 21.6 / 17.3 | 31.5 / 14.0 / 17.2 | 37.0 / 6.7 / 20.3 |
+| eternalhappiness | 5.6 / 156.4 / 21.0 | 8.8 / 92.5 / 20.3 | 11.9 / 58.8 / 24.9 |
+| turbulences | 6.6 / 128.9 / 22.8 | 7.6 / 108.4 / 23.1 | 11.3 / 49.1 / 39.7 |
+| aurevoir | 8.0 / 103.3 / 20.9 | 12.7 / 57.4 / 20.6 | 14.7 / 40.9 / 27.1 |
+| readysteadygo | 10.1 / 79.1 / 19.6 | 13.7 / 53.5 / 18.9 | 18.8 / 29.4 / 23.8 |
+| evolution | 4.3 / 207.4 / 24.8 | 6.4 / 133.8 / 22.7 | 9.8 / 74.2 / 27.8 |
+| alienvisit | 10.3 / 77.2 / 19.2 | 12.5 / 60.0 / 19.1 | 17.0 / 35.9 / 22.8 |
+| showdown | 6.5 / 129.2 / 23.6 | 8.5 / 92.5 / 23.7 | 11.7 / 52.0 / 33.6 |
+| credits | 47.7 / 6.0 / 14.5 | 44.5 / 6.0 / 15.9 | 44.9 / 3.7 / 17.9 |
+
+## 88 to 178 s, program 120824, RTG 640x360, Toccata Fast 16 bit stereo++, budget 5.5 M
+
+| | blur | `NOBLUR` |
+|---|---|---|
+| **the stretch** | **12.7** / 57.7 / 20.2 | **17.3** / 38.2 / 18.8 |
+| stallingangle | 14.2 / 49.1 / 20.9 | 21.3 / 27.1 / 19.3 |
+| sidrevival | 9.9 / 79.3 / 21.5 | 10.0 / 78.4 / 21.2 |
+| betterland | 13.4 / 54.9 / 19.0 | 20.0 / 31.9 / 17.6 |
+
+Of mysticdub and sugarfairy less than a second is in it. No shape was left out for want of room in any run.

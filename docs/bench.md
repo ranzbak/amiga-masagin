@@ -145,7 +145,7 @@ How fast chip RAM is was not measured.
 - The mask 16 pixels at a time in C: slower. `read_mask()` and `write_mask()` in AMMX instead.
 
 ## Not measured, or not sure
-- The board. Memory there may answer later (Mesh found about 13 clocks and 2 a beat).
+- Why the board draws slower than this with RTG: `docs/board.md`, task M05. Memory there may answer later (Mesh found about 13 clocks and 2 a beat).
 - Sound and interrupts take time from these pictures a second; AMMX registers across a task switch were not looked at.
 - Where code and stack lie moves a picture by 1 to 4 % from build to build.
 - `src/ammx.S` was checked against C only on this simulated core.
