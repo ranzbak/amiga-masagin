@@ -23,6 +23,7 @@
 #include <proto/timer.h>
 #include <proto/utility.h>
 #pragma pack(pop)
+#include "data.h"
 #include "play.h"
 #include "copy.h"
 #include "c2p.h"
@@ -307,7 +308,7 @@ static const char *dat_load(int say, int w, int h)
 	char *dat = 0;
 	long done, n;
 	if (!f) return "Cannot open masagin.dat: it belongs beside the program.";
-	if (Read(f, head, 8) != 8 || head[0] != 0x4d534731 || head[1] < PIECE || head[1] > 0x4000000) err = "masagin.dat is damaged.";
+	if (Read(f, head, 8) != 8 || head[0] != DAT_MAGIC || head[1] < PIECE || head[1] > 0x4000000) err = "masagin.dat is damaged.";
 	else if (!(dat = big(head[1]))) err = "Not enough memory for the shapes.";
 	else { ((ULONG *)dat)[0] = head[0]; ((ULONG *)dat)[1] = head[1]; }
 	for (done = 8; !err && done < head[1]; done += n) {

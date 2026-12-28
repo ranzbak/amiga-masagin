@@ -8,3 +8,6 @@ Built only for scenes where it takes at least 20 % off what M01 and M02 leave. I
 
 ## Notes
 - 2026-12-28: after M01 and M02, same agent.
+
+## Result
+Not built. After M01 and M02 the agent estimated less than 20 % for every scene, the limit set above: what slides is cheap to draw now. An estimate, not a measurement.

@@ -2,8 +2,8 @@
 #include "data.h"
 #include "play.h"
 
-enum { GROWPOINTS = 5000, CUTS = 1000,          /* of one mesh; points where the ends of growing cut its triangles */
-       SHAPE = 3400, LOOK = 2800, POINT = 350, TRIANGLE = 200, CUT = 2050, EDGEROW = 45, PIXEL = 1, MIXED = 3, COPY = 8300, COPYROW = 25,
+enum { GROWN = 1500,                            /* rows of a strip, those where it is cut too; half the points of a ring that is cut */
+       SHAPE = 3400, LOOK = 2800, POINT = 350, EDGEROW = 45, PIXEL = 1, MIXED = 3, COPY = 8300, COPYROW = 25,
                                                 /* clocks, about, for what a picture has, and to look whether a shape moves: docs/bench.md */
        BUDGET = 2200000 };                      /* most pictures with copies then still come 20 times a second on the board, where they take a third longer
                                                    than simulated, and the copy to the card 19 ms: more than this, and there are fewer copies, or none */
@@ -17,7 +17,7 @@ typedef struct {
 	f32 x0, y0, x1, y1, near;               /* where the box is on the picture; its least w */
 	int cut;                                /* 1 << plane for those that go through it */
 } View;
-typedef struct { f32 x, y, w, d[2]; } Corner;   /* before the division; d: growing, where both are above 0 */
+typedef struct { f32 x, y, w; } Corner;         /* before the division */
 
 int play_blur = 4;
 static f32 abs_(f32 x) { return __builtin_fabsf(x); }
@@ -29,33 +29,12 @@ static const u8 *file;
 static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int made, rows, copies; } drawn[MAXSHAPE];       /* the shapes at t; mesh 0: not to be blurred; made: clocks for its points */
 static int ndrawn, made;                        /* made: of all, and for the pixels */
 
-/* the triangles of growing shapes all the same way round, and without those that are a line; here, for it takes as long as to draw them */
-static void turn(const DatHead *head)
-{
-	const DatEnt *const ent = AT(DatEnt, F32(head->ents));
-	int e, i, n;
-	for (e = F32(head->nent); e--; ) for (i = F16(ent[e].nmesh); i--; ) {
-		const u32 at = F32(AT(DatMesh, F32(AT(u32, F32(ent[e].mesh))[i]))->tris);
-		DatTris *const t = (DatTris *)AT(DatTris, at);
-		u16 *p, *to;
-		if (!at) continue;
-		for (p = to = (u16 *)(t->p + F16(t->npoint)), n = F16(t->ntri); n--; p += 3) {
-			const s16 *const a = &t->p[F16(p[0])].x, *const b = &t->p[F16(p[1])].x, *const c = &t->p[F16(p[2])].x;
-			const f32 area = (f32)(F16(b[0]) - F16(a[0])) * (F16(c[1]) - F16(a[1])) - (f32)(F16(b[1]) - F16(a[1])) * (F16(c[0]) - F16(a[0]));
-			const u16 x = p[0], y = p[1], z = p[2];
-			if (area == 0) continue;
-			to[0] = area < 0 ? z : x; to[1] = y; to[2] = area < 0 ? x : z; to += 3;
-		}
-		t->ntri = F16((u16)((to - (u16 *)(t->p + F16(t->npoint))) / 3));
-	}
-}
 int play_init(const void *dat, unsigned long size, void *(*big)(unsigned long), int w, int h)
 {
 	const DatHead *const head = dat;
 	void *mem;
 	if (size < sizeof *head || F32(head->magic) != DAT_MAGIC || F32(head->size) != size || !(mem = big(DRAW_MEM))) return 0;
 	file = dat;
-	turn(head);
 	draw_init(mem, w, h);
 	return 1;
 }
@@ -106,8 +85,8 @@ static void state_at(State *s, const DatRec *a, f32 t)
 }
 
 /* --------------------------------------------------------- 3: where its points go */
-/* what cuts them: the near plane, a place far outside of the picture on each side, the two ends of growing */
-enum { P_NEAR, P_LEFT, P_RIGHT, P_TOP, P_LOW, P_ENDS, PLANES = P_ENDS + 2 };
+/* what cuts them: the near plane, a place far outside of the picture on each side */
+enum { P_NEAR, P_LEFT, P_RIGHT, P_TOP, P_LOW, PLANES };
 static f32 inside(int plane, const Corner *c)
 {
 	switch (plane) {
@@ -115,8 +94,7 @@ static f32 inside(int plane, const Corner *c)
 	case P_LEFT: return c->x + GUARD * c->w;
 	case P_RIGHT: return GUARD * c->w - c->x;
 	case P_TOP: return c->y + GUARD * c->w;
-	case P_LOW: return GUARD * c->w - c->y;
-	default: return c->d[plane - P_ENDS];
+	default: return GUARD * c->w - c->y;
 	}
 }
 /* A ring goes point by point through the planes that cut it; what is left comes out as points of the shape */
@@ -125,14 +103,11 @@ static int cut_n;
 static Corner late;                             /* the last point, if late_: the planes do not know of it yet */
 static int late_, stop = -1;                    /* the plane that stopped it, PLANES: none did; -1: there was none */
 static void feed(int planes, int i, const Corner *c);
-static void between(int planes, int i, const Corner *a, f32 da, const Corner *b, f32 db)        /* always from the point inside: two triangles with this edge get the same */
+static void between(int planes, int i, const Corner *a, f32 da, const Corner *b, f32 db)
 {
 	Corner c;
-	f32 f;
-	if (da <= 0) { const Corner *const other = a; a = b; b = other; f = da; da = db; db = f; }
-	f = da / (da - db);
+	const f32 f = da / (da - db);
 	c.x = a->x + (b->x - a->x) * f; c.y = a->y + (b->y - a->y) * f; c.w = i ? a->w + (b->w - a->w) * f : DAT_NEAR;
-	c.d[0] = a->d[0] + (b->d[0] - a->d[0]) * f; c.d[1] = a->d[1] + (b->d[1] - a->d[1]) * f;
 	feed(planes, i + 1, &c);
 }
 static void put(const Corner *c)
@@ -162,8 +137,7 @@ static void tell(int planes)
 static int feed_in(int planes, const Corner *c)
 {
 	const f32 far_ = GUARD * c->w, near = DAT_NEAR;
-	const int at = (int)BITS(c->w) <= (int)BITS(near) ? P_NEAR : SIZE(c->x) >= BITS(far_) ? P_LEFT + !(BITS(c->x) >> 31) : SIZE(c->y) >= BITS(far_) ? P_TOP + !(BITS(c->y) >> 31) :
-		!(planes >> P_ENDS) ? PLANES : (int)BITS(c->d[0]) <= 0 ? P_ENDS : (int)BITS(c->d[1]) <= 0 ? P_ENDS + 1 : PLANES;
+	const int at = (int)BITS(c->w) <= (int)BITS(near) ? P_NEAR : SIZE(c->x) >= BITS(far_) ? P_LEFT + !(BITS(c->x) >> 31) : SIZE(c->y) >= BITS(far_) ? P_TOP + !(BITS(c->y) >> 31) : PLANES;
 	if (at == stop && (at == PLANES || planes >> at & 1)) {
 		if (at == PLANES) put(c);
 		late = *c; late_ = 1;
@@ -308,198 +282,177 @@ static int in_whole(int *whole, const DatMesh *me, const f32 *m)
 	}
 	return 0;
 }
-static void outline(const DatMesh *me, const DatLod *l, const View *v)
+/* closed rings of points of a mesh: goes_by() once, then each */
+static int whole[6], box[5], shift;
+static void goes_by(const DatMesh *me, const View *v)
 {
-	const u16 *const ring = AT(u16, F32(l->ring));
-	const int n = F16(l->nring);
-	const s16 *p = (const s16 *)(ring + (n + 1 & ~1));
-	const f32 *const m = v->m;
-	static int whole[6], box[5];
-	int i;
-	const int shift = v->cut ? 0 : in_whole(whole, me, m);
+	shift = v->cut ? 0 : in_whole(whole, me, v->m);
 	box[0] = box[2] = 1 << 30; box[1] = box[3] = -(1 << 30);
-	if (!shift) COUNT(T_TILTED, F16(l->npoint));
-	for (i = 0; i < n; i++) {
-		int k = F16(ring[i]), some;
-		Pt *to = draw_room(k);
-		static Corner c;
-		if (!to) return;
-		if (shift) { draw_boxed(k, box, move_whole(to, p, k, whole, shift, box)); p += 2 * k; continue; }
-		some = move_tilted(to, p, k, m, box);
-		if (some == k) { draw_boxed(k, box, box[4]); p += 2 * k; continue; }
-		for (;;) {                                      /* those inside of all planes, one after the other, and then through the planes until there are more */
-			if (some) {
-				if (!cut_n) { corner(&c, m, F16(p[0]), F16(p[1])); feed_in(v->cut, &c); cut_n = 0; }    /* the ring's first point */
-				cut_n += some; k -= some; p += 2 * some;
-				corner(&late, m, F16(p[-2]), F16(p[-1])); late_ = 1;
-			}
-			for (some = 0; k && !some; k--, p += 2) { corner(&c, m, F16(p[0]), F16(p[1])); some = feed_in(v->cut, &c); }
-			if (!k || !(to = draw_room(cut_n + k))) break;
-			some = move_tilted(to + cut_n, p, k, m, box);
+}
+static void ring(const View *v, const s16 *p, int k)
+{
+	const f32 *const m = v->m;
+	Pt *to = draw_room(k);
+	static Corner c;
+	int some;
+	if (!to) return;
+	if (shift) { draw_boxed(k, box, move_whole(to, p, k, whole, shift, box)); return; }
+	COUNT(T_TILTED, k);
+	some = move_tilted(to, p, k, m, box);
+	if (some == k) { draw_boxed(k, box, box[4]); return; }
+	for (;;) {                                      /* those inside of all planes, one after the other, and then through the planes until there are more */
+		if (some) {
+			if (!cut_n) { corner(&c, m, F16(p[0]), F16(p[1])); feed_in(v->cut, &c); cut_n = 0; }    /* the ring's first point */
+			cut_n += some; k -= some; p += 2 * some;
+			corner(&late, m, F16(p[-2]), F16(p[-1])); late_ = 1;
 		}
-		feed_end(v->cut);
+		for (some = 0; k && !some; k--, p += 2) { corner(&c, m, F16(p[0]), F16(p[1])); some = feed_in(v->cut, &c); }
+		if (!k || !(to = draw_room(cut_n + k))) break;
+		some = move_tilted(to + cut_n, p, k, m, box);
 	}
+	feed_end(v->cut);
 }
 static f32 limit(f32 v, f32 a, f32 b) { return v < a ? a : v > b ? b : v; }
+static s16 made_of[2 * GROWN][2];                       /* the ring of what there is of a growing mesh, in mesh points */
+static void set(s16 *p, f32 x, f32 y) { p[0] = F16((s16)(cut_off(x + 32768.5f) - 32768)); p[1] = F16((s16)(cut_off(y + 32768.5f) - 32768)); }
+/* plane: not 0: only where u, a plane over the mesh, is less than g */
+static void outline(const DatMesh *me, const DatLod *l, const View *v, const f32 *plane, f32 g)
+{
+	const u16 *const count = AT(u16, F32(l->ring));
+	const int n = F16(l->nring);
+	const s16 *p = (const s16 *)(count + (n + 1 & ~1));
+	int i, k, j;
+	goes_by(me, v);
+	for (i = 0; i < n; i++, p += 2 * k) {
+		k = F16(count[i]);
+		if (plane) {
+			const f32 a = g - FF(plane[0]), b = FF(plane[1]), c = FF(plane[2]);
+			f32 x0 = F16(p[2 * k - 2]), y0 = F16(p[2 * k - 1]), d0 = a - b * x0 - c * y0;
+			int to = 0;
+			if (k > GROWN) { draw_lost++; continue; }
+			for (j = 0; j < k; j++) {
+				const f32 x = F16(p[2 * j]), y = F16(p[2 * j + 1]), d = a - b * x - c * y;
+				if ((d > 0) != (d0 > 0)) { const f32 f = d0 / (d0 - d); set(made_of[to++], x0 + (x - x0) * f, y0 + (y - y0) * f); }
+				if (d > 0) { made_of[to][0] = p[2 * j]; made_of[to++][1] = p[2 * j + 1]; }
+				x0 = x; y0 = y; d0 = d;
+			}
+			if (to > 2) ring(v, made_of[0], to);
+		} else ring(v, p, k);
+	}
+}
 /* what 1 of a pixel, at 2560 pixels a row as in the video, is in the texture of 256 that cuts the original's growing shapes, 1 to 16; so many 256ths
-   of a distance wide is a soft end: texels() in tools/rast.c */
-static f32 softness(const Corner *p, const Corner *q, const Corner *r)
+   of a distance wide is a soft end: texels() in tools/rast.c. Between three places on the picture, d: their distances from the two cuts */
+static f32 softness(const Corner *p, const Corner *q, const Corner *r, const f32 (*d)[2])
 {
 	const f32 u = 1 / p->w, v = 1 / q->w, w = 1 / r->w, x = p->x * u, y = p->y * u;
 	const f32 ax = q->x * v - x, ay = q->y * v - y, bx = r->x * w - x, by = r->y * w - y, det = ax * by - bx * ay;
 	f32 gx = 0, gy = 0, wide;
 	int k;
 	for (k = 0; k < 2; k++) {
-		const f32 a = q->d[k] - p->d[k], b = r->d[k] - p->d[k], x_ = a * by - b * ay, y_ = b * ax - a * bx;
+		const f32 a = d[1][k] - d[0][k], b = d[2][k] - d[0][k], x_ = a * by - b * ay, y_ = b * ax - a * bx;
 		gx += x_ * x_; gy += y_ * y_;
 	}
 	wide = __builtin_sqrtf(gx > gy ? gx : gy) * (PIX * 256 * draw_w / 2560.f);
 	return abs_(det) * 16 < wide ? 16 : abs_(det) > wide ? 1 : wide / abs_(det);
 }
-/* The triangles of a growing shape, or what is left of them, are a strip mostly: one that has an edge in common with the ring so far becomes a
-   part of it. The edge of both is gone then, which would cancel, but at the price of two edges and their crossings. The place where the ring grows
-   lies between its two halves, strip[0] to [low] and [high] to the end. It is places in moved[]: the points of the mesh, then those of cuts */
-static Pt moved[GROWPOINTS + CUTS];
-static u16 strip[GROWPOINTS];
-static int low, high = GROWPOINTS, ncut, cuts;
-static void strip_end(void)
+/* A growing strip: of its rows, those that have to stay, up to u = end, and from where it is not whole any more, u = full, narrower and narrower. Its left side
+   goes up from the middle of made_of[], its right side down */
+static int left_, right_;
+static void row_at(const DatRow *a, const DatRow *b, f32 u, f32 full, f32 less)         /* at u between two rows; less: how much of each half a 65535th more takes away */
 {
-	const int n = low + GROWPOINTS - high;
-	Pt *const to = draw_room(n);
-	int i;
-	if (n && to) {
-		for (i = 0; i < low; i++) to[i] = moved[strip[i]];
-		for (; i < n; i++) to[i] = moved[strip[high + i - low]];
-		draw_ring(n);
-	}
-	low = 0; high = GROWPOINTS;
+	const f32 ua = F16(a->u), ub = F16(b->u), f = ub > ua ? (u - ua) / (ub - ua) : 0, h = u > full ? limit((u - full) * less, 0, .5f) : 0;
+	const f32 x = F16(a->left[0]) + (F16(b->left[0]) - F16(a->left[0])) * f, y = F16(a->left[1]) + (F16(b->left[1]) - F16(a->left[1])) * f;
+	const f32 w = F16(a->right[0]) + (F16(b->right[0]) - F16(a->right[0])) * f - x, t = F16(a->right[1]) + (F16(b->right[1]) - F16(a->right[1])) * f - y;
+	set(made_of[left_++], x + w * h, y + t * h); set(made_of[--right_], x + w * (1 - h), y + t * (1 - h));
 }
-static void strip_add(const int *t, int m)
+static void notches(const DatRow *a, const DatRow *b, f32 u)
 {
-	static const s16 where[5] = { 0, -1, 1, -2, 2 };
-	int n = low + GROWPOINTS - high, i, k;
-	if (n + m > GROWPOINTS) { strip_end(); n = 0; }
-	#define ON_RING(e) strip[(e) < low ? (e) : (e) - low + high]
-	for (i = 0; i < 5 && n; i++) {
-		int e = low - 1 + where[i], p, q;
-		if (e < 0) e += n; else if (e >= n) e -= n;
-		p = ON_RING(e); q = e + 1 == n ? ON_RING(0) : ON_RING(e + 1);
-		for (k = m; k--; ) {
-			if (t[k] != q || t[k == m - 1 ? 0 : k + 1] != p) continue;
-			while (low > e + 1) strip[--high] = strip[--low];
-			while (low < e + 1) strip[low++] = strip[high++];
-			for (i = 2; i < m; i++) strip[low++] = t[k + i < m ? k + i : k + i - m];
-			return;
+	const f32 f = (u - F16(a->u)) / (F16(b->u) - F16(a->u)), g = 1 - f;
+	const f32 ax = F16(a->right[0]), ay = F16(a->right[1]), bx = F16(b->left[0]), by = F16(b->left[1]), x = (F16(a->left[0]) + ax) * .5f, y = (F16(a->left[1]) + ay) * .5f, p = (F16(b->right[0]) + bx) * .5f, q = (F16(b->right[1]) + by) * .5f;
+	set(made_of[left_++], x * g + bx * f, y * g + by * f); set(made_of[left_++], x * g + p * f, y * g + q * f); set(made_of[left_++], ax * g + p * f, ay * g + q * f);
+}
+/* Two rows far apart, and from one to the other it becomes a good deal narrower: there it shows how the original's two distances go straight along the edges of
+   its triangles, the one between a side, where the second is da and db, and the middle, 1 more. As far as u = end */
+static void far_apart(const DatRow *a, const DatRow *b, const f32 *grow, f32 end)
+{
+	const f32 ua = F16(a->u), ub = F16(b->u), g = grow[0] * 65535, gw = grow[3] / 65535, till = (end - ua) / (ub - ua);
+	const f32 da = grow[1] * (limit((g - ua) * gw, -.1f, 1.1f) - 1), db = grow[1] * (limit((g - ub) * gw, -.1f, 1.1f) - 1);
+	f32 mid[2][2], p[5][2], at[5];
+	int side, i, k, n;
+	for (i = 0; i < 2; i++) { mid[0][i] = (F16(a->left[i]) + F16(a->right[i])) * .5f; mid[1][i] = (F16(b->left[i]) + F16(b->right[i])) * .5f; }
+	for (side = 0; side < 2; side++) {
+		#define ON(x, y, f) for (at[n] = i = 0; i < 2; i++) p[n][i] = (x) + ((y) - (x)) * (f)
+		const s16 *const s = side ? a->right : a->left, *const r = side ? b->right : b->left;
+		n = 0; ON(mid[0][i], F16(s[i]), da < 0 ? 1 + da : 1); n++;
+		if (da > 0 && db < 0) { const f32 f = da / (da - db); ON(F16(s[i]), F16(r[i]), f); at[n++] = f; }
+		if (!side && db < 0) { const f32 f = (1 + da) / (1 + da - db); ON(mid[0][i], F16(r[i]), f); at[n++] = f; }
+		if (side && da < 0 && db > -1) { const f32 f = da / (da - 1 - db); ON(F16(s[i]), mid[1][i], f); at[n++] = f; }
+		if (db > -1) { ON(mid[1][i], F16(r[i]), db < 0 ? 1 + db : 1); at[n++] = 1; } else { const f32 f = (1 + da) / (da - db); ON(mid[0][i], mid[1][i], f); at[n++] = f; }
+		for (k = 1; k < n; k++) {
+			s16 *const to = made_of[side ? --right_ : left_++];
+			const f32 f = at[k] > till ? (till - at[k - 1]) / (at[k] - at[k - 1]) : 1;
+			set(to, p[k - 1][0] + (p[k][0] - p[k - 1][0]) * f, p[k - 1][1] + (p[k][1] - p[k - 1][1]) * f);
+			if (at[k] > till) break;
 		}
 	}
-	strip_end();
-	for (; low < m; low++) strip[low] = t[low];
 }
-/* A triangle cut by the two ends of growing: feed() does the same, but for any ring and all planes. j: its places in moved[], at the end those of
-   what is left; gives how many. The next triangle has one of the edges, too, and so one of the cuts: the last two are kept */
-static struct { const Corner *a, *b; int at; } kept[2];
-static int ends(int *j, const Corner *c, f32 more)
+static void strip(const View *v, const DatRow *r, int n, const f32 *grow, f32 part, int off)
 {
-	static Corner made[2];                                /* by the first end */
-	static struct { const Corner *c; int at; f32 d; } p[2][5];
-	__typeof__(*p[0]) *from = p[0], *to = p[1], *swap;
-	int n = 3, m, i, k, all, two = 0, three = 0;
-	for (i = 0; i < 3; i++) { from[i].c = c + j[i]; from[i].at = j[i]; from[i].d = c[j[i]].d[0] + more; }
-	for (k = 0; k < 2; k++) {
-		for (all = i = 0; i < n; i++) { if (k) from[i].d = from[i].c->d[1]; all += (int)BITS(from[i].d) > 0; }
-		if (all == n) continue;
-		for (m = i = 0; i < n; i++) {
-			const int next = i == n - 1 ? 0 : i + 1, is = (int)BITS(from[i].d) > 0;
-			if (is) to[m++] = from[i];
-			if (is != ((int)BITS(from[next].d) > 0)) {                      /* always from the point inside: two triangles with this edge get the same */
-				const int in = is ? i : next, no = is ? next : i;
-				const Corner *const a = from[in].c, *const b = from[no].c;
-				int l = 0;
-				if (!k || ((kept[0].a != a || kept[0].b != b) && (l = 1, kept[1].a != a || kept[1].b != b))) {
-					const f32 f = from[in].d / (from[in].d - from[no].d), x = a->x + (b->x - a->x) * f, y = a->y + (b->y - a->y) * f, w = a->w + (b->w - a->w) * f, by = 1 / w;
-					Pt *const now = moved + GROWPOINTS + ncut, *at = now;
-					now->x = cut_off(x * by); now->y = cut_off(y * by);
-					do at--; while (at > now - 8 && at >= moved + GROWPOINTS && (at->x != now->x || at->y != now->y));
-					if (at < moved + GROWPOINTS || at == now - 8) { at = now; ncut++; cuts++; COUNT(T_CUT, 1); }
-					if (k) { l = three; kept[l].a = a; kept[l].b = b; kept[l].at = at - moved; }
-					else { made[two].x = x; made[two].y = y; made[two].w = w; made[two].d[1] = a->d[1] + (b->d[1] - a->d[1]) * f; to[m].c = made + two++; }
-					to[m++].at = at - moved;
-				} else to[m++].at = kept[l].at;
-				three = !l;
+	const f32 g = grow[0], gz = grow[2] * 64;
+	const DatRow *const first = r, *const till = r + n, *a = 0;
+	f32 end = g < 1 ? g : 1.1f, full;
+	const f32 less = .5f / 65535 * grow[1] * grow[3];
+	int e, f, far_;
+	if (part && g < 1) {                            /* its end is soft: where part, -.5 to .5, differs between its copies */
+		static Corner c[3];
+		static f32 d[3][2];
+		const DatRow *b = r + 1;
+		while (b < till - 1 && F16(b->u) <= g * 65535) b++;
+		for (e = 0; e < 3; e++) {               /* the middle and the left side of a row, the middle of the next */
+			const DatRow *const q = b - (e < 2);
+			const f32 half = e == 1 ? 0 : .5f;
+			corner(c + e, v->m, F16(q->left[0]) + (F16(q->right[0]) - F16(q->left[0])) * half, F16(q->left[1]) + (F16(q->right[1]) - F16(q->left[1])) * half);
+			d[e][0] = F16(q->u) * (-1 / 65535.f) * gz; d[e][1] = 2 * half;
+		}
+		end += part * softness(c, c + 1, c + 2, d) * (1 / 256.f) / gz;
+	}
+	full = grow[1] ? g - 1 / grow[3] : end;
+	end *= 65535; full *= 65535; e = cut_off(end); f = cut_off(full); far_ = grow[1] ? cut_off(65535 / 16.f / grow[3]) : 65535;
+	for (left_ = right_ = GROWN; r < till; r++) {
+		const int u = F16(r->u);
+		if (u > f && r > first && u - F16(r[-1].u) > far_) {
+			if (a != r - 1) row_at(r - 1, r - 1, F16(r[-1].u), full, less);
+			far_apart(r - 1, r, grow, end);
+			if (u > e) break;
+			a = r;
+			continue;
+		}
+		if (F16(r->tol) <= off) continue;
+		if (u > f) {
+			if (a && F16(a->u) < f && f < e) row_at(a, r, full, full, less);
+			if (u > e) {                    /* cut in the very triangles of the original: where its rows are askew the end has notches */
+				if (a) for (a = r; F16(a[-1].u) > e; ) a--;
+				if (a) row_at(a - 1, a, end, full, less);
+				if (a && !grow[1]) notches(a - 1, a, end);
+				break;
 			}
-		}
-		n = m; swap = from; from = to; to = swap;
+			row_at(r, r, u, full, less);
+		} else { *(any32 *)made_of[left_++] = *(const any32 *)r->left; *(any32 *)made_of[--right_] = *(const any32 *)r->right; }
+		a = r;
 	}
-	for (i = 0; i < n; i++) j[i] = from[i].at;
-	if (two) kept[0].a = kept[1].a = 0;             /* made[] is another one next time */
-	return n;
-}
-/* a point of a growing shape before the division, its distances from the two ends, and on which side of them it is: 1: not inside of both;
-   2, 4: not outside of the one, the other */
-typedef struct { f32 m[9], grow[4], whole; } Grow;
-static int grown(Corner *c, const Grow *s, const s16 *p)
-{
-	const f32 u = F16(((const u16 *)p)[2]) * (1 / 65535.f), at = F16(((const u16 *)p)[3]) * (1 / 65535.f), g = s->grow[0], wide = (g - u) * s->grow[3], least = -.1f, most = 1.1f, none = -s->whole;
-	corner(c, s->m, F16(p[0]), F16(p[1]));
-	c->d[0] = g <= 0 ? -.1f - u : g >= 1 ? 1.1f - u : (g - u) * s->grow[2] * 64;
-	c->d[1] = at - s->grow[1] + s->grow[1] * (BITS(wide) > BITS(least) ? least : (int)BITS(wide) > (int)BITS(most) ? most : wide);
-	return ((int)BITS(c->d[0]) < (int)BITS(s->whole) || BITS(c->d[1]) >> 31) | (s->whole ? !(BITS(c->d[0]) >= BITS(none)) : (int)BITS(c->d[0]) > 0) << 1 | ((int)BITS(c->d[1]) > 0) << 2;
-}
-/* a shape partly grown: its triangles, which play_init() turned all the same way, as rings of one shape: the edges inside cancel. Its end is soft
-   where part, -.5 to .5, differs between its copies */
-static void triangles(const DatMesh *me, const View *v, const f32 *grow, f32 part)
-{
-	static Corner c[GROWPOINTS];
-	static u8 side[GROWPOINTS];                     /* 8: c is not there yet */
-	static any32 xy[GROWPOINTS];
-	static Grow s;
-	const DatTris *const t = AT(DatTris, F32(me->tris));
-	const f32 g = grow[0], gz = grow[2] * 64, gw = grow[3];
-	int n = F16(t->npoint), i, k, near, full = -1, none = 65536;    /* near: only the ends of growing cut it. u up to full: grown; from none on: not at all */
-	const u16 *p = (const u16 *)(t->p + n);
-	if (n > GROWPOINTS) { draw_lost++; return; }
-	COUNT(T_TILTED, n);
-	for (i = 0; i < 9; i++) s.m[i] = v->m[i];
-	for (i = 0; i < 4; i++) s.grow[i] = grow[i];
-	s.whole = part ? 1 / 32.f : 0;
-	if (gz > .01f && gw > .01f && grow[1] >= 0) {
-		const f32 a = grow[1] == 0 ? 1.f : g - 1.11f / gw, b = g >= 1 ? 1.f : g - (s.whole + .001f) / gz, d = g + (s.whole + .001f) / gz;
-		full = (int)((limit(a < b ? a : b, -1, 1) * 65535) - 2);
-		if (g < 1) none = (int)(limit(d, 0, 1) * 65535) + 3;
-	}
-	for (i = 0; i < n; i++) {
-		const int u = F16(t->p[i].u);
-		xy[i] = *(const any32 *)&t->p[i].x;
-		side[i] = u <= full ? 14 : u >= none ? 13 : grown(c + i, &s, &t->p[i].x);
-	}
-	{ static int box[5]; near = !v->cut && move_tilted(moved, (const s16 *)xy, n, v->m, box) == n; }
-	kept[0].a = kept[1].a = 0; ncut = 0;
-	for (n = F16(t->ntri); n; n--, p += 3) {
-		static int j[5];
-		j[0] = F16(p[0]); j[1] = F16(p[1]); j[2] = F16(p[2]); k = side[j[0]] | side[j[1]] | side[j[2]];
-		if ((k & 6) != 6) continue;
-		if (near && !(k & 1)) { strip_add(j, 3); continue; }
-		for (i = 0; i < 3; i++) if (side[j[i]] & 8) side[j[i]] = grown(c + j[i], &s, &t->p[j[i]].x);
-		{
-			const f32 more = part ? part * softness(c + j[0], c + j[1], c + j[2]) * (1 / 256.f) : 0;
-			if (near) {
-				if (ncut > CUTS - 4) { strip_end(); ncut = 0; kept[0].a = kept[1].a = 0; }
-				if ((k = ends(j, c, more)) > 2) strip_add(j, k);
-				continue;
-			}
-			for (i = 0; i < 3; i++) { static Corner q; q = c[j[i]]; q.d[0] += more; feed_in(v->cut | 3 << P_ENDS, &q); }
-			feed_end(v->cut | 3 << P_ENDS);
-		}
-	}
-	strip_end();
+	if (left_ - right_ > 2) ring(v, made_of[right_], left_ - right_);
 }
 
 /* -------------------------------------------------------- 4 and 5: detail, colour */
-static const DatLod *level(const DatMesh *me, const View *v)
+static f32 slack(const View *v)          /* how far off a mesh point may be, squared */
 {
 	const f32 *const m = v->m, x = to_right * .5f, y = to_low * .5f;
 	const f32 a = m[0] - x * m[6], b = m[3] - y * m[6], c = m[1] - x * m[7], d = m[4] - y * m[7], p = a * a + b * b, q = c * c + d * d;
-	const f32 most = FINE * FINE * v->near * v->near / (p > q ? p : q);
+	return FINE * FINE * v->near * v->near / (p > q ? p : q);
+}
+static const DatLod *level(const DatMesh *me, const View *v)
+{
+	const f32 most = slack(v);
 	int i = F16(me->nlod) - 1;
 	while (i && FF(me->lod[i].tol) * FF(me->lod[i].tol) >= most) i--;
 	return me->lod + i;
@@ -565,7 +518,19 @@ static void ramp_on(f32 *out, const DatRamp *r, const View *v, int fades)      /
 
 static void points(const DatMesh *me, const DatLod *l, const State *s, const View *v, f32 part)
 {
-	if (!(s->bits & D_GROW)) outline(me, l, v); else if (s->grow[0] > 0) triangles(me, v, s->grow, part);
+	const f32 *const g = s->grow;                   /* 1 + 1 / g[3], or 1 where the end is blunt: from there on nothing is cut off */
+	const DatGrow *const d = AT(DatGrow, F32(me->grow));
+	if (!(s->bits & D_GROW) || (g[0] >= 1 && (!g[1] || (g[0] - 1) * g[3] >= 1))) outline(me, l, v, 0, 0);
+	else if (g[0] <= 0) return;
+	else if (!d->nstrip) outline(me, l, v, d->plane, g[0]);
+	else {
+		const int n = F16(d->nstrip), off = cut_off(__builtin_sqrtf(limit(slack(v), 0, 65534.f * 65534)));
+		const u16 *const nrow = (const u16 *)d + 1;
+		const DatRow *r = (const DatRow *)(nrow + (n | 1));
+		int i;
+		goes_by(me, v);
+		for (i = 0; i < n; r += F16(nrow[i++])) if (F16(nrow[i]) > GROWN - 40) draw_lost++; else strip(v, r, F16(nrow[i]), g, part, off);
+	}
 }
 static void shape(int mode, int flags, const f32 *c, const f32 *plane, const DatRec *rec, const DatMesh *me, const DatLod *l, const State *s, const View *v)
 {
@@ -575,14 +540,13 @@ static void shape(int mode, int flags, const f32 *c, const f32 *plane, const Dat
 	if (i < 0) return;
 	drawn[i].rec = rec; drawn[i].mesh = plane ? 0 : me; drawn[i].lod = l;
 	ndrawn = i + 1;
-	cuts = 0;
 	if (times > 1) {
 		static View w;
 		draw_again(i, 4);
 		for (k = 0; k < 4; k++) if (view(&w, s, me, draw_down(4, k) + .5f)) points(me, l, s, &w, k * .25f - .375f);
 	} else points(me, l, s, v, 0);
 	drawn[i].rows = draw_rows - rows;
-	drawn[i].made = (draw_npoint - before) / times * POINT + (s->bits & D_GROW ? F16(AT(DatTris, F32(me->tris))->ntri) * TRIANGLE + cuts / times * CUT : 0);
+	drawn[i].made = (draw_npoint - before) / times * POINT;
 	made += drawn[i].made * times + cut_off((limit(v->x1, 0, to_right) - limit(v->x0, 0, to_right)) * (limit(v->y1, 0, to_low) - limit(v->y0, 0, to_low)) * (1.f / PIX / PIX))
 		 * (plane || alpha < 255 || mode != ALPHA || flags & (D_READ | D_WRITE) ? MIXED : PIXEL);
 	if (plane) draw_ramp(plane);
