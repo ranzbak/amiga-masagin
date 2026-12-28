@@ -1,11 +1,11 @@
 # M15 The Toccata is fed with less work
 
-**Waits for: Paul, the library that the board has (size, or the file itself), and what the crash looks like.**
+**Waits for: Paul, a board run with the second patch: `TocLib`, then `Masagin STATS FROM 80 TIME 10`.**
 
 ## Goal
 Through AHI it takes **11.9 % of the processor** (board, `docs/board.md`): about 300 clocks for each stereo sample. All times of a picture are 1.14 times as long for it. Without, 14.3 pictures a second would be about 16 (estimate).
 
-Where it goes: `toccata.library` 12.0, below AHI, writes the samples to the card **one byte at a time** (its loop at file offset $3338: four `move.b (a6)+,(a5)` and a `dbf`; or `movep.l`, also a bus cycle a byte).
+Where it goes: `toccata.library` 12.0, below AHI, writes the samples to the card **one byte at a time** (`T_RawPlayback`, the loop at file offset $3766).
 That is 176,400 writes a second over the chip bus. They take 10.0 % of the processor (measured, see Notes): most of the 11.9. AHI itself, with its mixing, has the small rest.
 
 The card in the core takes 16 bits at once: `rtl/openaars/toccata/toccata.sv`, `CODEC_FIFO`, puts the low byte in first, then the high one. So a sample as the Amiga has it can go out as it is.
@@ -17,7 +17,7 @@ Ways:
 
 `PAULA` costs 0.0 % today, at 22 kHz and 8 bits.
 
-The measurement: `make TocTest` (`tools/toctest/toctest.c`), on the board `TocTest` in a Shell, no sound playing.
+The measurement: `make TocTest` (`tools/toctest/tocTest.c`), on the board `TocTest` in a Shell, no sound playing.
 
 ## Acceptance
 `the sound takes` of `STATS` at most 7 % on the board with way 1 or 2, at most 1 % with 3, and the sound as before.
@@ -30,13 +30,14 @@ The measurement: `make TocTest` (`tools/toctest/toctest.c`), on the board `TocTe
   (what is read back lags by one byte). For 44.1 kHz 16 bit stereo: bytes 10.0 % of the processor, words and longs 5.0 %.
   So of the 11.8 % the library's byte writes take 10.0, AHI and all the rest 1.8. Way 1 leaves about 6.8 %, way 2 about 5.
   Chip RAM takes a long in one cycle (920 ns, a byte 991, with the Workbench in front). If the Toccata in the core did so too, longs would take about 2.5 %.
-- 2026-12-28, way 1 made: `tools/toctest/patch_toclib.py` changes the loop at $331C of `toccata.library` 12.0 in place, 40 bytes: 128 longs a block, for every CPU, instead of 512 bytes. The rest of its interrupt is
-  one read of the card's status and about 60 instructions a block: nothing more to gain there. Recording still goes by bytes.
-  Emulator, 10 s of the song, recorded and held against the song in 54 pieces: likeness 0.985 with the original, 0.985 (left) and 0.988 (right) with the patched one, 0.14 with bytes swapped. The library is in
-  `~/.cache/masagin/toclib/`, with the original; it stays off the repository.
+- 2026-12-28, first patch: it changed the loop at $331C, **the wrong one**. That is the interrupt of the library's own player of files; AHI uses `T_RawPlayback`, with an interrupt of its own at $372E. So it had no
+  effect: 12.2 % on the board. The test in the emulator had passed with a likeness of 0.985 because the new code never ran.
+- 2026-12-28, second patch: `tools/toctest/patch_toclib.py` changes the loop at $3766 in place, 22 bytes: longs for samples as the Amiga has them, words for those the other way round. `TocLib` (`make TocLib`) tells which
+  library is in LIBS: and which one is in memory. The core takes the low byte of a word first (`toccata.sv`, CODEC_FIFO; `TocTest` read it back so on the board), WinUAE and FS-UAE the high one: there the patched library is
+  noise, and it was. With `emulator` the script turns the bytes round before the same loop of longs: likeness with the song 0.985 left, 0.990 right, in 25 pieces of 10 s. The library itself stays off the repository.
 - What software can reach with the card as it is: 5.0 % for the writes. Below that only the core helps:
   a. The FIFO takes a long in one cycle, as chip RAM does (`hwr2`, `lwr2`): 2.5 %, with this same library. Order: high word first, of each word the low byte first.
   b. A second address of the FIFO on the fast side, where the card's memory is (12.4 clocks a long): about 0.5 %. The library then needs one more change, the address of the FIFO (at $2B6).
   c. The Toccata reads its samples from memory by itself: about 0 %, and a new driver.
-- 2026-12-28, board: **the Amiga crashes when Masagin starts with the patched library**, after a reset too. Not in the emulator (68040). The patch has no relocation and no jump from outside in it. Not known: which version the board has
+- 2026-12-28, board, first patch: Paul saw what looked like a crash when Masagin started; after a reboot it started, after a wait. The changed loop cannot be the cause, it never ran. Cause not known.
   (the patch was made from the emulator's copy, 16100 bytes), and what the crash looks like. Next: Paul's own library to the PC, compare.
