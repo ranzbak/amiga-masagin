@@ -132,7 +132,7 @@ static void seams(int n, float r)
 	printf("%d triangles, radius %.0f: of %d pixels inside, %d are off by more than 8 of 255, the worst by %d\n", n, r, inside, off, worst);
 }
 static void put_longs(FILE *f, const int *p, int n) { for (; n; n--, p++) { const u32 v = __builtin_bswap32(*p); fwrite(&v, 4, 1, f); } }
-static void draw_now(int ls) { memset(tally, 0, sizeof tally); picture(pic + 2, pic[1], ls, 4, 0, band, cells, marks, out); }
+static void draw_now(int ls) { memset(tally, 0, sizeof tally); picture(pic + 2, pic[1], ls, 3, 0, band, cells, marks, out); }
 static FILE *film; static void film_row(int y, const void *row, int deep) { const u32 *s = row; int x; (void)y; (void)deep; for (x = 0; x < W; x++) { fputc(s[x] >> 16, film); fputc(s[x] >> 8, film); fputc(s[x], film); } }
 static void shot_row(int y, const void *row, int deep) { (void)y; (void)deep; put_longs(film, row, W / 2); }
 static u16 shown[2][H][W];
@@ -169,7 +169,7 @@ int main(int argc, char **argv)
 		film = fopen(argv[2], "wb"); while (read_picture(&t)) picture(pic + 2, pic[1], 2, 3, 0, band, cells, marks, shot_row); fclose(film);
 	} else if (!strcmp(what, "seams")) { seams(5, 100); seams(12, 100); seams(64, 100);
 	} else if (!strcmp(what, "blob")) {
-		static const struct { int n; float r; int copies; } poly[] = { { 4, 700, 1 }, { 8, 2, 25 }, { 8, 10, 25 }, { 8, 50, 25 }, { 8, 400, 1 }, { 64, 2, 25 }, { 64, 10, 25 }, { 64, 50, 25 }, { 64, 400, 1 }, { 512, 10, 25 }, { 512, 50, 25 }, { 512, 400, 1 } };
+		static const struct { int n; float r; int copies; } poly[] = { { 4, 700, 1 }, { 8, 2, 25 }, { 8, 10, 25 }, { 8, 50, 25 }, { 8, 400, 1 }, { 64, 2, 25 }, { 64, 10, 25 }, { 64, 50, 25 }, { 64, 400, 1 }, { 512, 10, 25 }, { 512, 400, 1 } };
 		enum { NPOLY = sizeof poly / sizeof *poly }; int index[64], n = 0, at = 64; FILE *f = fopen(argv[2], "wb");
 		if (!f) return 1;
 		fseek(f, 256, SEEK_SET);

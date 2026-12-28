@@ -60,11 +60,14 @@ static void paint(u32 *p, int longs, int busy) { seed = 1; while (longs--) *p++ 
 static void full_rows(void) { int y; for (y = 0; y < 8; y++) mark(y, 0, 256); }
 /* the way out: from 32 bits to 565 first */
 static int out_how;             /* 0 nothing, 1 to_card, 2 to_card_any */
+static u32 whole, idle;         /* the checksum of a picture, and the clocks it took */
+static int checked;
 static __attribute__((noinline)) void to_card_1(u32 *d, const u32 *s, u8 *w) { to_card(d, s, w, W / 8); }
 static __attribute__((noinline)) void to_card_2(u32 *d, const u32 *s, u16 *w) { to_card_any(d, s, w, W / 8); }
 static void out(int y, const void *row, int deep)
 {
 	const u32 *s = row;
+	if (checked) { const u32 t = clock_(); whole = whole * 5 + sum_of(row, W / (2 - deep)); idle += clock_() - t; }
 	if (!out_how) return;
 	if (deep) { to_565(line, s, W / 2); s = line; }
 	if (out_how == 1) to_card_1(card + y * (W / 2), s, was + y * (W / 8)); else to_card_2(card + y * (W / 2), s, was_any + y * (W / 8));
@@ -116,12 +119,12 @@ static void a_pixels(void)      /* rows of 640; what is below in one colour, or 
 {
 	int mode, i, n;
 	for (deep = 0; deep < 2; deep++) for (n = 0; n < 2; n++) for (mode = n; mode <= MULTIPLY; mode++) for (ammx = 0; ammx < 2; ammx++) {
-		if (ammx && mode > (deep ? ALPHA : INVERT)) continue;
+		if (ammx && deep && mode > ALPHA) continue;
 		ROWS_BENCH(NAME("%s, %d bits%s, %s", modes[mode], deep ? 32 : 16, mode ? n ? ", over many colours" : ", over one colour" : "", by[ammx]), "pixel", W * 8, mode, 0, n, full_rows());
 	}
-	for (deep = 0; deep < 2; deep++) for (mode = OPAQUE; mode <= ADD; mode++) for (ammx = 0; ammx < 2 - deep; ammx++)
+	for (deep = 0; deep < 2; deep++) for (mode = OPAQUE; mode <= MULTIPLY; mode++) for (ammx = 0; ammx < 2 - deep; ammx++)
 		ROWS_BENCH(NAME("ramp, %s, %d bits, %s", modes[mode], deep ? 32 : 16, by[ammx]), "pixel", W * 8, mode, 1, 0, full_rows());
-	deep = 0; ammx = 1; spans(16, 40, -1); ROWS_BENCH("spans 16 wide, ramp, alpha, 16 bits, AMMX", "span", 128, ALPHA, 1, 1, spans(16, 40, -1));
+	deep = 0; ammx = 1; clear_cells(); for (mode = OPAQUE; mode <= MULTIPLY; mode++) { spans(16, 40, -1); ROWS_BENCH(NAME("spans 16 wide, ramp, %s, 16 bits, AMMX", modes[mode]), "span", 128, mode, 1, 1, spans(16, 40, -1)); }
 	/* a whole-frame buffer: 32 rows of it are more than the cache, too, in 32 bits; cells and marks as in a band */
 	for (deep = 0; deep < 2; deep++) for (mode = OPAQUE; mode <= ALPHA; mode++) for (ammx = 0; ammx < 2; ammx++) {
 		rows_in(mode, 160);
@@ -183,15 +186,16 @@ static void a_sound(void)       /* and AGA */
 	BENCH("AGA: c2p32, stored to uncached memory", "pixel", 320 * 8, for (i = 0; i < 640; i++) line[i] = i * 0x01030507, { for (i = 0; i < 8; i++) to_planes(card + i * 10, line + 80 * i, 10, 1600); }, line, 640);
 }
 /* whole pictures, once each, with empty caches: they are larger than the caches */
-static void pictures(void)
+static void pictures(int others)
 {
-	static const struct { int ls, bs, deep, ammx; } how[] = { { 2, 4, 0, 1 }, { 2, 4, 0, 0 }, { 1, 4, 0, 1 }, { 2, 3, 0, 1 }, { 2, 3, 1, 1 } };
+	static const struct { int ls, bs, deep, ammx; } how[] = { { 2, 3, 0, 1 }, { 1, 3, 0, 1 }, { 2, 3, 0, 0 }, { 2, 4, 0, 1 }, { 2, 3, 1, 1 } };
+	static const char hows[] = { 5, 1, 3 };         /* others: how many of these for the first of the demo; polygons */
 	static const char *const part[5] = { "  made", "  cleared", "  edges", "  resolved", "  out" };
 	int p, k, i;
-	for (p = 0; p < blob[0]; p++) for (k = 0; k < (p < blob[1] ? 1 : p == blob[1] ? 5 : 3); k++) {
+	for (p = others ? 0 : blob[1]; p < (others ? blob[1] + 3 : blob[0]); p++) for (k = others && p >= blob[1]; k < (others && p >= blob[1] ? hows[p - blob[1]] : 1); k++) {
 		const int *const in = blob + blob[2 + p];
 		u32 t;
-		out_how = p < blob[1] ? 0 : 2; ammx = how[k].ammx;
+		out_how = p >= blob[1] && !k ? 2 : 0; ammx = how[k].ammx;
 		for (i = 0; i < 5; i++) spent[i] = 0;
 		for (i = 0; i < W * H / 8; i++) was_any[i] = 1;
 		#ifdef HOST
@@ -200,9 +204,10 @@ static void pictures(void)
 		#ifndef HOST
 		in_asm = ammx;
 		#endif
-		FLUSH; t = clock_(); picture(in + 2, in[!how[k].deep], how[k].ls, how[k].bs, how[k].deep, band, cells, marks, out); t = clock_() - t;
-		report(NAME("picture %d, %d lines a row, bands of %d, %d bits, %s", p, 1 << how[k].ls, 1 << how[k].bs, how[k].deep ? 32 : 16, by[how[k].ammx]), "picture", 1, t, t, sum_of(band, how[k].deep ? W * 8 : W * 4));
-		for (i = 0; i < 5; i++) report(part[i], "part", 1, spent[i], spent[i], 0);
+		whole = idle = 0; checked = 1;
+		FLUSH; t = clock_(); picture(in + 2, in[!how[k].deep], how[k].ls, how[k].bs, how[k].deep, band, cells, marks, out); t = clock_() - t - idle; checked = 0; spent[4] -= idle;
+		report(NAME("picture %d, %d lines a row, bands of %d, %d bits, %s", p, 1 << how[k].ls, 1 << how[k].bs, how[k].deep ? 32 : 16, by[how[k].ammx]), "picture", 1, t, t, whole);
+		for (i = 0; i < 5 - !out_how; i++) report(part[i], "part", 1, spent[i], spent[i], 0);
 		#ifdef HOST
 		printf("#"); for (i = 0; i < T_N; i++) printf(" %ld", tally[i]); printf("\n");
 		#endif
@@ -236,7 +241,7 @@ static void copies(void)
 	}
 }
 #ifndef PART                    /* what to run: see bench.sh */
-#define PART 127
+#define PART 255
 #endif
 static void go(int part)
 {
@@ -246,8 +251,9 @@ static void go(int part)
 	if (part & 4) a_edges();
 	if (part & 8) a_rest();
 	if (part & 16) a_sound();
-	if (part & 32) pictures();
+	if (part & 32) pictures(0);
 	if (part & 64) copies();
+	if (part & 128) pictures(1);
 }
 #ifdef HOST
 #include "host.c"

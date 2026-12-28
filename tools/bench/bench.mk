@@ -2,7 +2,7 @@
 AP68080 ?= ../AP68080
 PLAN    ?= $(HOME)/.cache/masagin/plan
 CORE    ?= 0547e19
-PART    ?= 127
+PART    ?= 255
 B = build/bench
 HOST = $(B)/pictures
 SHAPES = nice -n 19 python3 -I tools/bench/shapes.py
@@ -26,9 +26,10 @@ $(HOST): tools/bench/main.c tools/bench/host.c tools/bench/loops.c tools/bench/c
 	mkdir -p $(B)
 	[ -f src/adpcm.h ] && cp src/adpcm.h $(B)/adpcm.h || git show main:src/adpcm.h > $(B)/adpcm.h
 	gcc -O2 -fwrapv -DHOST -Wall -Wextra -Wno-parentheses -Wno-sign-compare -I$(B) tools/bench/main.c -lm -o $@
-# pictures 0 to 2 of the demo: an ordinary one (scene 7), the worst of mysticdub, turbulences; shots: each and the one 0.15 s before it
+# From the demo: an ordinary picture (scene 7), a slow one of mysticdub, turbulences; four more to test budget.py with. shots: the first three,
+# each after the one 0.15 s before it
 $(B)/blob: $(HOST) tools/bench/shapes.py
-	$(SHAPES) 192.75 62.25 282.25 | $(HOST) blob $@
+	$(SHAPES) 192.75 62.25 282.25 133.25 340.25 370.25 430.25 | $(HOST) blob $@
 $(B)/shots: $(HOST) tools/bench/shapes.py
 	$(SHAPES) 192.6 192.75 62.1 62.25 282.1 282.25 | $(HOST) shots $@
 # the 946 times of the plan

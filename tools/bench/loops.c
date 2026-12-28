@@ -138,8 +138,6 @@ INLINE int lines_in(s16 *c, u8 *m, int x, const int dx, int y, int end, int ls, 
 	for (n &= S - 1; n; n--) { cross(c, m, x, ls, down); x += dx; }
 	return x;
 }
-#define LINES(name, ls, down) static __attribute__((noinline)) int name(s16 *c, u8 *m, int x, int dx, int y, int end) { return lines_in(c, m, x, dx, y, end, ls, down); }
-LINES(down4, 2, 1) LINES(up4, 2, 0) LINES(down2, 1, 1) LINES(up2, 1, 0) LINES(down1, 0, 1) LINES(up1, 0, 0)
 /* the same where it goes over a side of the screen */
 static __attribute__((noinline)) int lines_over(s16 *c, u8 *m, int x, int dx, int y, int end, int ls, int w)
 {
@@ -172,9 +170,7 @@ INLINE void edges_in(int b, s16 *cells, u8 *marks, int ls, int band)
 		} else {
 			const int last = x + dx * (end - y - 1);
 			if (x >= 0 && last >= 0 && x < FARX && last < FARX) {
-				if (ls == 2) x = e->w > 0 ? down4(c, m, x, dx, y, end) : up4(c, m, x, dx, y, end);
-				else if (ls == 1) x = e->w > 0 ? down2(c, m, x, dx, y, end) : up2(c, m, x, dx, y, end);
-				else x = e->w > 0 ? down1(c, m, x, dx, y, end) : up1(c, m, x, dx, y, end);
+				x = e->w > 0 ? lines_in(c, m, x, dx, y, end, ls, 1) : lines_in(c, m, x, dx, y, end, ls, 0);
 			} else x = lines_over(c, m, x, dx, y, end, ls, e->w);
 		}
 		if (e->end > stop) { e->x = x; e->y = stop; e->next = head[b + 1]; head[b + 1] = n; }
@@ -369,9 +365,9 @@ static Resolve *const resolves[2][2][6] = {             /* deep, shade, mode */
 /* the same in AMMX: src/ammx.S. 0: there is none */
 static int ammx;
 #ifdef __mc68000__
-void am_opaque(const Rows *), am_alpha(const Rows *), am_add(const Rows *), am_sub(const Rows *), am_invert(const Rows *), am_opaque32(const Rows *), am_alpha32(const Rows *), am_r_opaque(const Rows *), am_r_alpha(const Rows *), am_r_add(const Rows *);
+Resolve am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply, am_opaque32, am_alpha32, am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply;
 void am_to_565(u32 *out, const u32 *in, int n), am_fill(void *at, u32 pixels, int n);
-static Resolve *const in_ammx[3][6] = { { am_opaque, am_alpha, am_add, am_sub, am_invert, 0 }, { am_opaque32, am_alpha32, 0, 0, 0, 0 }, { am_r_opaque, am_r_alpha, am_r_add, 0, 0, 0 } };     /* the last: with shade, 565 */
+static Resolve *const in_ammx[3][6] = { { am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply }, { am_opaque32, am_alpha32, 0, 0, 0, 0 }, { am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply } };     /* the last: with shade, 565 */
 #endif
 static void clear(void *at, u32 colour, int n, int deep)        /* n * 32 bytes */
 {

@@ -43,32 +43,40 @@
 	.endm
 
 	.text
-	.globl	am_opaque, am_alpha, am_add, am_sub, am_invert, am_opaque32, am_alpha32, am_r_opaque, am_r_alpha, am_r_add, am_to_565, am_fill
+	.globl	am_opaque, am_alpha, am_add, am_sub, am_invert, am_multiply, am_opaque32, am_alpha32, am_r_opaque, am_r_alpha, am_r_add, am_r_sub, am_r_invert, am_r_multiply, am_to_565, am_fill
 	.equ	M_OPAQUE,0
 	.equ	M_ALPHA,1
 	.equ	M_ADD,2
 	.equ	M_SUB,3
 	.equ	M_INVERT,4
+	.equ	M_MULTIPLY,5
 	.equ	CELLS,648*2                     /* bytes from a row to the next: cells, marks */
 	.equ	MARKS,164
 
 /* void am_...(const Rows *): rows of a shape in a band.
    a0 pixels, a1 cells, a2 marks, a5 the mark behind the last, set so that a search ends there; d2: how much a run is covered.
-   E0 zero, E2 the shape's alpha, E6 to E9 constants, E11 to E13 the colour by its channels, E14 the colour; E15 the row's sum, E16 how much
+   E0 zero, E2 the shape's alpha, E1, E3 to E9 constants, E11 to E13 the colour by its channels, E14 the colour; E15 the row's sum, E16 how much
    is covered, E23 the pixels made; E17 to E22 are free. With shade the colour changes along the row: E3, E4, E5 are red, green and blue of
-   the next four pixels, 8.8, E1, E10, E14 what four pixels add; a4: the same at the left end of the row (24 bytes), what a row adds */
+   the next four pixels, 8.8, E1, E10, E14 what four pixels add, and four constants lie in the instructions, a clock more each; a4: the same at the left end of the row (24 bytes), what a row adds */
 
+	.macro	with op,n,reg,b,d,shade         /* a constant */
+	.if	\shade
+	ami	\op,\n,\b,\d
+	.else
+	am	\op,\reg,\b,\d
+	.endif
+	.endm
 /* four sums in E16 to 0-256, times the shape's alpha; for RGB565 to a multiple of 8 */
-	.macro	cover mode,deep
+	.macro	cover mode,deep,shade
 	am	PSUBW,E(16),E(0),E(18)
 	am	PMAXSW,E(16),E(18),E(16)
-	ami	PMINSW,256,E(16),E(16)
+	with	PMINSW,256,E(1),E(16),E(16),\shade
 	.if	\mode != M_OPAQUE
 	am	PMUL88,E(2),E(16),E(16)
 	.endif
 	.if	\deep == 0
-	ami	PADDW,4,E(16),E(16)
-	ami	PAND,0x1f8,E(16),E(16)
+	with	PADDW,4,E(3),E(16),E(16),\shade
+	with	PAND,0x1f8,E(4),E(16),E(16),\shade
 	.endif
 	.endm
 /* Four RGB565 pixels with the colour, a channel in each of E18 (red), E19, E20: v + (colour - v) a / 32, rounded down; E16 is a * 8.
@@ -79,12 +87,18 @@
 	am	\op,\a+\ia,\b+\ib,\d+1
 	am	\op,\a+2*\ia,\b+2*\ib,\d+2
 	.endm
-	.macro	first mode,n                    /* channel n: colour - v */
-	.if	\mode != M_ADD && \mode != M_SUB
+	.macro	first mode,n                    /* channel n: colour - v, or colour times v */
+	.if	\mode == M_MULTIPLY
+	am	PMUL88,E(11+\n),E(18+\n),E(21+\n)
+	.elseif	\mode != M_ADD && \mode != M_SUB
 	am	PSUBW,E(18+\n),E(11+\n),E(21+\n)
 	.endif
 	.endm
 	.macro	last mode                       /* the rest of it, and the pixels to E23 */
+	.if	\mode == M_MULTIPLY
+	three	PAND,E(6),1,E(21),1,E(21)
+	three	PSUBW,E(18),1,E(21),1,E(21)
+	.endif
 	.if	\mode == M_INVERT
 	three	PMAXSW,E(0),0,E(21),1,E(21)
 	three	PSUBW,E(18),1,E(21),1,E(21)
@@ -110,7 +124,23 @@
 	am	POR,E(19),E(20),E(20)
 	am	POR,E(18),E(20),E(23)
 	.endm
-	.macro	hue                             /* the colour of the next four pixels by its channels */
+/* The colour of the next four pixels by its channels. To multiply: what to multiply with, the channel + 1, so that it comes to its place
+   after the 8 bits that PMUL88 drops: times 8, green times 4 */
+	.macro	hue mode
+	.if	\mode == M_MULTIPLY
+	ami	PMUL88,1,E(3),E(11)
+	ami	PMUL88,1,E(4),E(12)
+	ami	PMUL88,1,E(5),E(13)
+	am	PADDW,E(1),E(3),E(3)
+	ami	PAND,0xf8,E(11),E(11)
+	ami	PAND,0xfc,E(12),E(12)
+	ami	PAND,0xf8,E(13),E(13)
+	am	PADDW,E(10),E(4),E(4)
+	am	PADDW,E(9),E(11),E(11)
+	ami	PADDW,4,E(12),E(12)
+	am	PADDW,E(9),E(13),E(13)
+	am	PADDW,E(14),E(5),E(5)
+	.else
 	ami	PMUL88,32,E(3),E(11)
 	am	PMUL88,E(9),E(4),E(12)
 	ami	PMULH,32,E(5),E(13)
@@ -118,6 +148,7 @@
 	am	PADDW,E(10),E(4),E(4)
 	am	PADDW,E(14),E(5),E(5)
 	three	PAND,E(6),1,E(11),1,E(11)
+	.endif
 	.endm
 	.macro	hue_from step,i                 /* where it starts, from the Rows at a4; to the table at a3 */
 	move.l	44+4*\i(%a4),%d5
@@ -164,6 +195,10 @@
 	move.l	24(%a4),%d0
 	move.l	28(%a4),%d1
 	amw	0,E(0)
+	amw	256,E(1)
+	amw	4,E(3)
+	amw	0x1f8,E(4)
+	amw	32,E(5)
 	splat	1,E(2)
 	.if	\deep
 	vperm	0x4567,0x4567,0,0,E(14)
@@ -178,6 +213,14 @@
 	am	PAND,E(7),E(14),E(12)
 	am	PAND,E(8),E(14),E(13)
 	am	PAND,E(6),E(11),E(11)
+	.if	\mode == M_MULTIPLY            /* see hue */
+	ami	PADDW,0x100,E(11),E(11)
+	ami	PADDW,0x20,E(12),E(12)
+	ami	PADDW,1,E(13),E(13)
+	am	PMUL88,E(9),E(11),E(11)
+	ami	PMUL88,32,E(12),E(12)
+	am	PMULL,E(9),E(13),E(13)
+	.endif
 	.endif
 	.if	\shade
 	lea	-48(%sp),%sp
@@ -281,18 +324,41 @@
 	bra	.Lrowend\@
 5:
 	.endif
+	.if	\shade && \mode == M_MULTIPLY
+	cmp.w	#256,%d2
+	bne	6f
+9:	hue	\mode                          /* all of it */
+	amm	LOAD,AI(0),0,E(17)
+	ami	PMUL88,32,E(17),E(18)
+	am	PAND,E(17),E(7),E(19)
+	am	PAND,E(17),E(8),E(20)
+	am	PAND,E(18),E(6),E(18)
+	am	PMUL88,E(12),E(19),E(19)
+	am	PMUL88,E(13),E(20),E(20)
+	am	PMUL88,E(11),E(18),E(18)
+	am	PAND,E(7),E(19),E(19)
+	am	PAND,E(8),E(20),E(20)
+	am	PAND,E(6),E(18),E(18)
+	am	POR,E(19),E(20),E(20)
+	am	PMULL,E(9),E(18),E(18)
+	am	POR,E(18),E(20),E(23)
+	amm	STORE,AP(0),E(23),0
+	subq.l	#1,%d1
+	bne	9b
+	bra	8f
+	.endif
 	.if	\deep                           /* a part of it: what became of the last pixels is kept */
 	add.l	%d1,%d1
 	.endif
 6:	movem.l	(%a0),%d3-%d4
 	.if	\shade
-	hue
+	hue	\mode
 	.endif
 	amm	LOAD,AI(0),0,E(17)
 	.if	\deep
 	mix32	E(17),E(23),0x0101,0x0101
 	.else
-	ami	PMUL88,32,E(17),E(18)           /* red goes down 3, to have room */
+	with	PMUL88,32,E(5),E(17),E(18),\shade           /* red goes down 3, to have room */
 	am	PAND,E(17),E(7),E(19)
 	am	PAND,E(17),E(8),E(20)
 	am	PAND,E(18),E(6),E(18)
@@ -327,7 +393,7 @@
 	am	PADDW,E(17),E(16),E(16)
 	amm	LOAD,AP(0),0,E(23)
 	vperm	0x6767,0x6767,E(16),E(16),E(15)
-	cover	\mode,1
+	cover	\mode,1,0
 	mix32	E(23),E(23),0x0101,0x2323
 	amm	LOAD,AI(0),0,E(17)
 	amm	STORE,0x20,E(23),0              /* -(a0) */
@@ -335,11 +401,11 @@
 	addq.l	#8,%a0
 	.else
 	.if	\shade
-	hue
+	hue	\mode
 	.endif
 	amm	LOAD,AI(0),0,E(17)
 	vperm	0x8901,0x2345,E(16),E(0),E(22)
-	ami	PMUL88,32,E(17),E(18)
+	with	PMUL88,32,E(5),E(17),E(18),\shade
 	am	PADDW,E(22),E(16),E(16)
 	am	PAND,E(17),E(7),E(19)
 	am	PAND,E(17),E(8),E(20)
@@ -353,13 +419,13 @@
 	vperm	0x6767,0x6767,E(16),E(16),E(15)
 	am	PMAXSW,E(16),E(17),E(16)
 	first	\mode,2
-	ami	PMINSW,256,E(16),E(16)
+	with	PMINSW,256,E(1),E(16),E(16),\shade
 	first	\mode,0
 	.if	\mode != M_OPAQUE
 	am	PMUL88,E(2),E(16),E(16)
 	.endif
-	ami	PADDW,4,E(16),E(16)
-	ami	PAND,0x1f8,E(16),E(16)
+	with	PADDW,4,E(3),E(16),E(16),\shade
+	with	PAND,0x1f8,E(4),E(16),E(16),\shade
 	last	\mode
 	.endif
 	amm	STORE,AP(0),E(23),0
@@ -370,7 +436,7 @@
 	tst.w	(%a1)                           /* the edge went on into the next one */
 	bne	.Lmarked\@
 	am	POR,E(15),E(15),E(16)           /* how much the run that begins here is covered */
-	cover	\mode,\deep
+	cover	\mode,\deep,\shade
 	am	POR,E(16),E(16),2
 	bra	.Lrun\@
 .Lrowend\@:
@@ -398,11 +464,15 @@
 	rows	am_add,M_ADD,0
 	rows	am_sub,M_SUB,0
 	rows	am_invert,M_INVERT,0
+	rows	am_multiply,M_MULTIPLY,0
 	rows	am_opaque32,M_OPAQUE,1
 	rows	am_alpha32,M_ALPHA,1
 	rows	am_r_opaque,M_OPAQUE,0,1
 	rows	am_r_alpha,M_ALPHA,0,1
 	rows	am_r_add,M_ADD,0,1
+	rows	am_r_sub,M_SUB,0,1
+	rows	am_r_invert,M_INVERT,0,1
+	rows	am_r_multiply,M_MULTIPLY,0,1
 
 	/* (u32 *out, const u32 *in, int n): n pairs of 32-bit pixels to RGB565, 4 pairs at a time */
 	.balignw 16,0x4e71
