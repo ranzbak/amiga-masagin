@@ -49,7 +49,7 @@ A span is a row of a shape with both its soft ends and the gap to the next.
 ## Whole pictures
 `play_frame()` with AMMX, caches empty before each; two pictures a scene, an ordinary one and a heavy one. M clocks, without the copy to the card;
 the pictures a second are with 1.8 M clocks for that. They are as the player draws them; the last
-column is for those that have copies for blur. The costs of `budget.py` are fitted to these pictures and others: 8 % off on average, at most 21 % where a picture takes more than 3 M clocks.
+column is for those that have copies for blur. The costs of `budget.py` are fitted to these pictures and others: 7 % off on average, at most 18 % where a picture takes more than 3 M clocks.
 Those with growing shapes were measured again after decision 5 (scenes 1, 2, 4, 9 and 13, 121.75 s and 336.75 s), and 174.25 s, which has no copies any more.
 
 | # | scene | s | M clocks | costs say | pictures a second | without blur |
