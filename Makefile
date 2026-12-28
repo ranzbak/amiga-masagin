@@ -65,4 +65,11 @@ ref: build/rast                 # make ref T=370
 	$(PY) tools/dump.py $(T) build/ref.ppm
 cmpvideo: build/rast            # about 10 minutes
 	$(PY) tools/cmpvideo.py
-.PHONY: all dist test-machine test-sound paula ref cmpvideo
+# shapes and movement for the Amiga; the format is src/data.h
+build/masagin.dat: $(addprefix tools/,bake.py cards.py datview.py dump.py engine.py models.py msgfmt.py) $(PAK) | build
+	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(PY) tools/bake.py $@
+datcheck: build/rast build/masagin.dat
+	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(PY) tools/datcheck.py build/masagin.dat
+datstat: build/masagin.dat      # what the file asks of the player
+	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(PY) tools/datstat.py build/masagin.dat
+.PHONY: all dist test-machine test-sound paula ref cmpvideo datcheck datstat
