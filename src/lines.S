@@ -789,8 +789,8 @@ move_whole:
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
 
-	/* half of a point: fp4 and fp0 x and y before the division, fp6 1 / w, 4(sp) w; the division is
-	   under way while whole numbers are done for the last one. fmove.l to a data register takes 28 clocks, so whole numbers are added to
+	/* half of a point: fp4 and fp0 x and y before the division, fp6 1 / w, 12(sp) w; the division is
+	   under way while the last one is picked up from memory, or that would wait for the FPU. fmove.l to a data register takes 28 clocks, so whole numbers are added to
 	   MAGIC, 3 << 22, and are the low bits of what is in memory then */
 	.equ	MAGIC,0x4b400000
 	.macro	begin_
@@ -813,21 +813,30 @@ move_whole:
 	fsadd.s	32(%a6),%fp2
 	fsadd.s	8(%a6),%fp4
 	fsadd.s	20(%a6),%fp0
-	fmove.s	%fp2,4(%sp)
+	fmove.s	%fp2,12(%sp)
 	fsdiv.x	%fp2,%fp6
+	.endm
+	.macro	pick_up
+	move.l	4(%sp),%d2
+	move.l	8(%sp),%d0
+	sub.l	#MAGIC,%d2
+	sub.l	#MAGIC,%d0
+	move.l	%d2,(%a0)+
+	move.l	%d0,(%a0)+
+	enlarge	%d2,%d0,.Lout
 	.endm
 	.globl	move_tilted
 	.balignw 16,0x4e71
 move_tilted:
 	movem.l	%d2-%d7/%a2-%a6,-(%sp)
 	fmovem.x %fp2-%fp7,-(%sp)               /* 72 */
-	lea	-12(%sp),%sp                    /* 0: the end, 4 and 8: numbers on their way */
-	move.l	132(%sp),%a0
-	move.l	136(%sp),%a1
-	move.l	140(%sp),%d0
-	move.l	144(%sp),%a6
-	move.l	148(%sp),%a2
-	lea	(%a0,%d0.l*8),%a3
+	lea	-16(%sp),%sp                    /* 0: where the last one goes, 4 and 8: numbers on their way */
+	move.l	136(%sp),%a0
+	move.l	140(%sp),%a1
+	move.l	144(%sp),%d0
+	move.l	148(%sp),%a6
+	move.l	152(%sp),%a2
+	lea	-8(%a0,%d0.l*8),%a3
 	move.l	%a3,(%sp)
 	move.l	#MAGIC,4(%sp)
 	fsmove.s 4(%sp),%fp7
@@ -838,9 +847,9 @@ move_tilted:
 	bra	.Lfirst
 .Ltilted:
 	begin_
-	enlarge	%d2,%d0,.Lout
+	pick_up
 .Lfirst:
-	cmp.l	#0x3e800000,4(%sp)                 /* DAT_NEAR */
+	cmp.l	#0x3e800000,12(%sp)             /* DAT_NEAR */
 	ble	.Lnear
 	fsmul.x	%fp6,%fp4
 	fsmul.x	%fp6,%fp0
@@ -850,23 +859,17 @@ move_tilted:
 	fsadd.x	%fp7,%fp0
 	fmove.s	%fp4,4(%sp)
 	fmove.s	%fp0,8(%sp)
-	move.l	4(%sp),%d2
-	move.l	8(%sp),%d0
-	sub.l	#MAGIC,%d2
-	sub.l	#MAGIC,%d0
-	move.l	%d2,(%a0)+
-	move.l	%d0,(%a0)+
 	cmp.l	(%sp),%a0
 	bne	.Ltilted
-	enlarge	%d2,%d0,.Lout
+	pick_up
 	bra	.Lnear
 .Lout:	subq.l	#8,%a0
 .Lnear:	move.l	%a0,%d0
-	move.l	132(%sp),%a0
+	move.l	136(%sp),%a0
 	sub.l	%a0,%d0
 	close
-	move.l	148(%sp),%a0
-	lea	12(%sp),%sp
+	move.l	152(%sp),%a0
+	lea	16(%sp),%sp
 	lsr.l	#3,%d0
 	move.l	%d7,16(%a0)
 	movem.l	%a2-%a5,(%a0)
