@@ -42,10 +42,18 @@ static void aga_init(void)
 	for (i = 0; i < 252; i++) { aga_pal[3 * i] = i / 42 * 51; aga_pal[3 * i + 1] = i / 6 % 7 * 255 / 6; aga_pal[3 * i + 2] = i % 6 * 51; }
 }
 INLINE u32 aga_pixel(u32 p, int d) { return aga_r[d][p >> 11 & 31] + aga_g[d][p >> 5 & 63] + aga_b[d][p & 31]; }
-INLINE void aga_32(const u32 *s, u32 *d, int y) /* 32 pixels to 8 longs of palette numbers */
+INLINE u32 aga_4(u32 a, u32 b, int i) { return aga_pixel(a >> 16, i) << 24 | aga_pixel(a & 0xffff, i + 1) << 16 | aga_pixel(b >> 16, i + 2) << 8 | aga_pixel(b & 0xffff, i + 3); }
+/* 32 pixels to 8 longs of palette numbers. Most of a picture is 8 pixels of one colour, often that of the 8 before: last has the last such pair
+   of pixels in this line and its long. A line begins with { 0, 0 }: black is 0 in every place of the dither */
+INLINE void aga_32(const u32 *s, u32 *d, int y, u32 *last)
 {
 	const int i = (y & 3) * 4;
 	int n;
-	for (n = 8; n; n--, s += 2)
-		*d++ = aga_pixel(s[0] >> 16, i) << 24 | aga_pixel(s[0] & 0xffff, i + 1) << 16 | aga_pixel(s[1] >> 16, i + 2) << 8 | aga_pixel(s[1] & 0xffff, i + 3);
+	for (n = 4; n; n--, s += 4, d += 2) {
+		const u32 a = s[0];
+		if (a == s[1] && a == s[2] && a == s[3]) {
+			if (a != last[0]) { last[0] = a; last[1] = aga_4(a, a, i); }
+			d[0] = d[1] = last[1];
+		} else { d[0] = aga_4(s[0], s[1], i); d[1] = aga_4(s[2], s[3], i); }
+	}
 }

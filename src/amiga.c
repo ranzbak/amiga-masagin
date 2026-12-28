@@ -368,7 +368,7 @@ static void fps_set(int n)                      /* in tenths */
 }
 
 static UBYTE *to; static long tobpr; static int pc;
-static u8 *was[3], *to_was;                     /* copy.h: what each screen shows */
+static unsigned short *was[3], *to_was;         /* copy.h: what each screen shows */
 static int timed; static ULONG copying;         /* STATS: E clock ticks spent on the way to the screen */
 static void row_rtg(int y, const u32 *s)        /* a line to the card; pc: its 16 bit pixels are little endian */
 {
@@ -378,11 +378,11 @@ static void row_rtg(int y, const u32 *s)        /* a line to the card; pc: its 1
 	const ULONG t0 = timing ? eclock() : 0;
 	int n, i;
 	if (pc) for (n = W / 2; n; n--) { ULONG v = *s++; __asm__("rol%.w #8,%0\n swap %0\n rol%.w #8,%0\n swap %0" : "+d"(v)); *d++ = v; }
-	else to_card((u32 *)d, s, to_was + y * (W / 8), W / 8);
+	else to_card_any((u32 *)d, s, to_was + y * (W / 8), W / 8);
 	if (fps_on && (unsigned)line < 7) {
 		d = (ULONG *)(to + y * tobpr) + W / 2 - 34;
 		for (n = 15; n >= 0; n--) for (i = 0; i < 2; i++) *d++ = fps_bits[line] >> n & 1 ? ~0UL : 0;
-		for (i = W / 8 - 10; i < W / 8; i++) to_was[y * (W / 8) + i] = 0;
+		for (i = W / 8 - 10; i < W / 8; i++) to_was[y * (W / 8) + i] = MIXED;
 	}
 	if (timing) copying += 8 * (eclock() - t0);
 }
@@ -393,10 +393,11 @@ static void row_aga(int y, const u32 *s)
 	const long o = (top + y) * (long)tobm->BytesPerRow;
 	const int line = y / 2 - 1, timing = timed && !(y + timed & 7);
 	const ULONG t0 = timing ? eclock() : 0;
+	u32 last[2] = { 0, 0 };
 	int x, i;
 	for (x = 0; x < 40; x += 4, s += 16) {
 		u32 d[8];
-		aga_32(s, d, y);
+		aga_32(s, d, y, last);
 		if (fps_on && x == 36 && (unsigned)line < 7)
 			for (i = 0; i < 32; i++) d[i >> 2] = d[i >> 2] << 8 | (fps_bits[line] >> (15 - (i >> 1)) & 1 ? 251 : 0);
 		c2p32(d);
@@ -614,8 +615,8 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 		if (!(chip = AllocMem(2 * BLOCKS * BLOCK, MEMF_CHIP))) return "Not enough chip RAM for the sound.";
 	}
 	for (b = 0; b < 3 && !aga; b++) {
-		if (!(was[b] = big(W * H / 8))) return "Not enough memory.";
-		for (i = 0; i < W * H / 8; i++) was[b][i] = 1;  /* black, see below */
+		if (!(was[b] = big(W * H / 8 * sizeof **was))) return "Not enough memory.";
+		for (i = 0; i < W * H / 8; i++) was[b][i] = MIXED;
 	}
 	blank = AllocVec(12, MEMF_CHIP | MEMF_CLEAR);
 

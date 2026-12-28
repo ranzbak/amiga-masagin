@@ -185,6 +185,18 @@ A block written costs 63 clocks with one, 66 with the other, a block left out 19
 48 against 0, betterland 76 against 36, eternalhappiness 46 against 13; in the black ones it loses 0.1 M. It is worth taking, more so if the
 card on the board takes 2.8 M clocks.
 
+## AGA: the colour step takes 8 pixels of one colour at once
+`aga_32()` (`src/machine.h`), the program's own code, not `to_index()` of the table above. 118 pictures of the demo at 320x180, one each 4 s, from
+`shapes.py` and `host shots`: 71 % of the blocks of 8 pixels have one colour, 61 % that of the last such block in their row; 8 pictures, 7 of
+them from 269 to 293 s and one at 349 s, are below 25 %. Same bytes as before for all 118. Clocks a pixel, caches cold, 24 rows, `ACK=10 WAIT=0`:
+
+| | before | now |
+|---|---|---|
+| rows drawn from all pictures, 71 % of one colour | 45.3 | 22.2 |
+| rows of one of the busiest pictures, 9 % | 45.3 | 47.2 |
+
+That is 1.3 M clocks less a picture on average, 0.1 M more in the busiest.
+
 ## Not measured, or not sure
 - The board: memory there may answer later (Mesh found about 13 clocks and 2 a beat). The factor 1.25 stands in for that.
 - Masks (`ZWRITE`, `ZREAD`) are drawn as if they were not there; ramps that one plane does not fit are not split as 4.1 wants, so the scenes
