@@ -515,7 +515,7 @@ void draw_ring(int n)
 		if (y < y0) y0 = y; else if (y > y1) y1 = y;
 		rows += y > py ? y - py : py - y; py = y;
 	}
-	{ const int box[4] = { x0, x1, y0, y1 }; draw_boxed(n, box, rows); }
+	{ static int box[4]; box[0] = x0; box[1] = x1; box[2] = y0; box[3] = y1; draw_boxed(n, box, rows); }
 }
 INLINE int near_(float x) { return (int)(BITS(x) >> 31 ? x - .5f : x + .5f); }
 void draw_ramp(const float *v)
