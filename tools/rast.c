@@ -1,4 +1,4 @@
-/* Reference rasteriser: draws one frame dump (tools/dump.py, write_dump) the plain way, triangle by triangle.
+/* Reference rasteriser: draws one frame dump (tools/dump.py, raster) the plain way, triangle by triangle.
    usage: rast in.bin out.ppm SS      SS = samples per axis in each pixel */
 #include <stdio.h>
 #include <stdlib.h>
@@ -6,7 +6,8 @@
 #include <math.h>
 
 /* the verb flags of the original (libs/msglib/constants.hpp) */
-enum { COLOR = 1, ZWRITE = 2, ZREAD = 4, ALPHA = 32, GROW = 64, ADD = 128, SUB = 256, MUL = 512 };
+enum { COLOR = 1, ZWRITE = 2, ZREAD = 4, ALPHA = 32, GROW = 64, ADD = 128, SUB = 256, MUL = 512,
+       OUTLINE = 1 << 16 };      /* tools/datview.py: the triangle only says the colour; the shape is n edges x0 y0 x1 y1 that follow */
 
 static float clamp(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -27,37 +28,64 @@ static float texels(const float *d, float scale)
     return 256 / exp2f(level);
 }
 
+/* reads the edges of an outline; box = the samples it may touch: xa, ya, xb, yb; wind[y * W + x] = the windings around each */
+static void outline(FILE *f, int *wind, int W, int H, int ss, int *box)
+{
+    int n;
+    if (fread(&n, 4, 1, f) != 1 || n < 1) die("short dump");
+    float *edges = malloc(16 * n), lo[2] = { INFINITY, INFINITY }, hi[2] = { -INFINITY, -INFINITY };
+    if (!edges || fread(edges, 16, n, f) != (size_t)n) die("short dump");
+    for (int i = 0; i < 4 * n; i++) { edges[i] *= ss; lo[i & 1] = fminf(lo[i & 1], edges[i]); hi[i & 1] = fmaxf(hi[i & 1], edges[i]); }
+    for (int k = 0, size = W; k < 2; k++, size = H) {
+        box[k] = fminf(size, fmaxf(0, floorf(lo[k]))); box[k + 2] = fminf(size, fmaxf(0, ceilf(hi[k])));
+    }
+    for (int y = box[1]; y < box[3]; y++) memset(wind + y * W, 0, sizeof *wind * W);
+    for (float *e = edges; e < edges + 4 * n; e += 4) {
+        int dir = e[1] < e[3] ? 1 : -1;
+        const float *a = dir > 0 ? e : e + 2, *b = dir > 0 ? e + 2 : e;         /* the upper and the lower end */
+        for (int y = fminf(H, fmaxf(0, ceilf(a[1] - 0.5f))); y < H && y + 0.5f < b[1]; y++) {
+            double x = fmax(box[0], ceil(a[0] + (y + 0.5 - a[1]) * ((double)b[0] - a[0]) / ((double)b[1] - a[1]) - 0.5));
+            if (x < box[2]) wind[y * W + (int)x] += dir;
+        }
+    }
+    for (int y = box[1]; y < box[3]; y++) for (int x = box[0] + 1; x < box[2]; x++) wind[y * W + x] += wind[y * W + x - 1];
+    free(edges);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 4) die("usage: rast in.bin out.ppm SS");
     FILE *f = fopen(argv[1], "rb");
-    int ss = atoi(argv[3]), head[3];
+    int ss = atoi(argv[3]), head[2];
     float bg[3];
-    if (!f || ss < 1 || fread(head, 4, 3, f) != 3 || fread(bg, 4, 3, f) != 3) die("cannot read the dump");
+    if (!f || ss < 1 || fread(head, 4, 2, f) != 2 || fread(bg, 4, 3, f) != 3) die("cannot read the dump");
     int w = head[0], h = head[1], W = w * ss, H = h * ss;
     float *pix = malloc(sizeof *pix * 3 * W * H);
     unsigned char *mask = malloc(W * H);                    /* the original's depth buffer, used as a mask */
-    if (!pix || !mask) die("no memory");
+    int *wind = malloc(sizeof *wind * W * H);
+    if (!pix || !mask || !wind) die("no memory");
     for (int i = 0; i < 3 * W * H; i++) pix[i] = bg[i % 3];
     memset(mask, 1, W * H);
 
-    for (int n = 0; n < head[2]; n++) {
-        int fl;
+    for (int fl; fread(&fl, 4, 1, f) == 1;) {
         float d[27];                                        /* 3 x,y; 3 r,g,b,a; 3 grow edge distances; 3 w */
-        if (fread(&fl, 4, 1, f) != 1) die("short dump");
         if (fl < 0) { memset(mask, 0, W * H); continue; }   /* ZCLEAR1 */
         if (fread(d, 4, 27, f) != 27) die("short dump");
+        int out = fl & OUTLINE, box[4];
+        if (out) outline(f, wind, W, H, ss, box);
         float x0 = d[0] * ss, y0 = d[1] * ss, x1 = d[2] * ss, y1 = d[3] * ss, x2 = d[4] * ss, y2 = d[5] * ss;
         float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
         if (area == 0) continue;
         float tex = fl & GROW ? texels(d, w / 2560.0f) : 0;
         int xa = fmaxf(0, floorf(fminf(x0, fminf(x1, x2)))), xb = fminf(W, ceilf(fmaxf(x0, fmaxf(x1, x2))));
         int ya = fmaxf(0, floorf(fminf(y0, fminf(y1, y2)))), yb = fminf(H, ceilf(fmaxf(y0, fmaxf(y1, y2))));
+        if (out) xa = box[0], ya = box[1], xb = box[2], yb = box[3];
         for (int y = ya; y < yb; y++) for (int x = xa; x < xb; x++) {
+            if (out && !wind[y * W + x]) continue;
             float px = x + 0.5f, py = y + 0.5f;
             float w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) / area;
             float w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) / area, w2 = 1 - w0 - w1;
-            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            if (!out && (w0 < 0 || w1 < 0 || w2 < 0)) continue;
             w0 /= d[24]; w1 /= d[25]; w2 /= d[26];          /* perspective, for tilted pictures */
             float sum = w0 + w1 + w2;
             w0 /= sum; w1 /= sum; w2 /= sum;
