@@ -35,7 +35,7 @@ typedef unsigned short u16;
 typedef unsigned int u32;
 typedef float f32;
 
-#define DAT_MAGIC 0x4d534731                    /* 'MSG1' */
+#define DAT_MAGIC 0x4d534732                    /* 'MSG2' */
 #define DAT_NEAR  0.25f                         /* the near plane, in units of w */
 #define DAT_EXPO  (1 / 30.0f)                   /* s, the original's exposure: from t - 1/60 to t + 1/60 */
 
@@ -69,21 +69,26 @@ typedef struct {
 	s16 box[4];                             /* least x, y, greatest x, y */
 	f32 hsla[4];
 	u32 ramp;                               /* offset of a DatRamp, or 0 */
-	u32 tris;                               /* offset of a DatTris, or 0; for V_GROW */
+	u32 grow;                               /* offset of a DatGrow, or 0; for V_GROW */
 	DatLod lod[1];                          /* nlod of them, the finest first */
 } DatMesh;
 
 typedef struct { f32 c[4], dx[4], dy[4]; } DatRamp;     /* r, g, b, a = c + dx * ix + dy * iy, limited to 0..1 */
 
-/* V_GROW and grow in the record: a point is drawn where both distances are above 0. At each corner of each triangle
+/* V_GROW and grow in the record. Along the mesh goes u, 0..1, across it v, 0 at its sides and 1 in the middle. The original draws where both of these are
+   above 0, worked out at the corners of its triangles:
        d1 = g <= 0 ? -0.1 - u : g >= 1 ? 1.1 - u : (g - u) * gz * 64
        d2 = v - 1 + (1 - gy) + gy * limit((g - u) * gw, -0.1, 1.1)
-   and linear in between: two straight cuts. Where d1 rises slowly (gz = 0.01, the arrows of scene 4) the end is soft: the
-   original's alpha is limit(0.5 + tex * d) for each distance, tex 256 down to 16 as the shape gets wide (texels() in tools/rast.c). */
+   So it ends at u = g, and with gy = 1 it becomes a point there, from u = g - 1 / gw on. Where d1 rises slowly (gz = 0.01, the arrows of scene 4) the end is
+   soft: the original's alpha is limit(0.5 + tex * d) for each distance, tex 256 down to 16 as the shape gets wide (texels() in tools/rast.c).
+   Most meshes are strips: rows from side to side, v = 1 halfway. A row may be left out if its tol is not above what an outline may be off, in mesh points:
+   then the places that u has between its neighbours are no further away. In the others u is a plane over the mesh, gy is 0 and the end is not soft:
+   their outline is to be cut at u = g. */
+typedef struct { s16 left[2], right[2]; u16 u, tol; } DatRow;           /* u = 0..1 as 0..65535, never less than in the row before */
 typedef struct {
-	u16 npoint, ntri;
-	struct { s16 x, y; u16 u, v; } p[1];    /* u, v = 0..1 as 0..65535; then u16 corner[ntri][3] */
-} DatTris;
+	u16 nstrip, pad;                        /* not 0: this is u16 nstrip, nrow[nstrip], filled up to a multiple of 4, then the DatRow of all */
+	f32 plane[3];                           /* 0: u = plane[0] + plane[1] * ix + plane[2] * iy */
+} DatGrow;
 
 typedef struct {
 	u8 bg[3], pad;
@@ -102,7 +107,7 @@ typedef struct {
 	/* D_TILT: f32 w[3];   D_COL: f32 mul[4], add[3];   D_GROW: f32 g, gy, gz, gw;   in this order */
 } DatRec;
 
-_Static_assert(sizeof(DatHead) == 32 && sizeof(DatMesh) == 60 && sizeof(DatRec) == 44, "tools/bake.py writes these sizes");
+_Static_assert(sizeof(DatHead) == 32 && sizeof(DatMesh) == 60 && sizeof(DatRec) == 44 && sizeof(DatRow) == 12 && sizeof(DatGrow) == 16, "tools/bake.py writes these sizes");
 
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 #define F16(x) (x)

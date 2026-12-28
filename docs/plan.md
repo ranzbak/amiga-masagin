@@ -275,7 +275,7 @@ writes `masagin.dat`:
 - per mesh its **outline** as closed rings of 16-bit points, in several detail levels (each level drops points
   that deviate less than its tolerance; the Amiga takes the coarsest level whose tolerance is under 0.35 pixel at
   the current scale), its HSLA colour, and its flags;
-- for the meshes of growable entities also the triangles with u and v;
+- for the meshes of growable entities also how u and v go over them: rows from side to side, or a plane;
 - for meshes with vertex colours a **linear colour ramp** (three anchor points with a colour each). A mesh that
   one ramp does not fit within 8/255 is split by the tool into connected pieces that do fit; a piece can be as
   small as one triangle, for which the ramp is exact. Pieces are drawn without soft edges, so that neighbours
@@ -313,8 +313,7 @@ not enough (blank frames). Baking leaves all of that in the one implementation t
 the video, makes the Amiga side a player, and costs 10.3 MB and about 9 s of loading [E].
 
 **Rejected: triangles.** Twice the rows for the same number of edges, and soft edges would show seams inside
-every shape. Triangles are used only for partly grown shapes, where each triangle is first clipped by the two
-growth lines.
+every shape. Partly grown shapes were drawn by them at first; now by their rows, or by the outline cut at the growth line.
 
 ### 4.2 Renderer: coverage per shape, blended in drawing order
 Shapes are drawn back to front as the original does. For each shape:
@@ -541,7 +540,9 @@ extern int play_blur;                                /* most copies: 4, or 1 for
 - The mask has 256 steps a pixel. It is applied to the cells before `resolve()`, so the pixel loops do not know of it.
 - Pieces of split gradients have hard edges, and opaque ones are 1/8 pixel wider, for the model has gaps there. Not where they add.
 - A shape whose alpha changes along it (scene 9) is drawn twice: what is there times 1 - alpha, then colour times alpha added.
-- Growing shapes: whole triangles are joined to rings, those at the end are cut. Soft ends are 4 copies with the end shifted.
+- Growing shapes: all but two of these meshes are strips with v = 0 at both sides and 1 in the middle, so their two sides up to where they end, closer and
+  closer together there, are the outline; rows that lie where their neighbours say are left out. The other two are cut by one line. Soft ends are 4 copies
+  with the end shifted.
 
 ### Phase 4: AMMX loops (side by side with phase 6)
 **Goal.** The pixel loops in AMMX, bit for bit equal to the C loops, measured on the simulated core.

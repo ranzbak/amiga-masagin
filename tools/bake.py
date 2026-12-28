@@ -115,9 +115,38 @@ def snap(p):
     best = (far(n) + far(np.roll(n, 1, 0)) + 1e-3 * (e ** 2).sum(2)).argmin(1)
     return np.clip(np.round(p) + AROUND[best], -32767, 32767).astype(np.int64)
 
-def mesh(o, scale, rs, fine, hsla, hard=0, ramp=None, tris=None):
+def way_along(r):
+    """per row of a strip (left x, y, right x, y, u) the tolerance up to which it must stay: how far its ends are from where u says between two others"""
+    w = np.full(len(r), 65535); todo = [(0, len(r) - 1, 65535)]
+    while todo:
+        a, b, most = todo.pop()
+        if b - a < 2: continue
+        u = r[a:b + 1, 4]; d = r[a + 1:b, :4] - r[a, :4] - np.outer((u[1:-1] - u[0]) / max(u[-1] - u[0], 1), r[b, :4] - r[a, :4])
+        dist = np.maximum(np.hypot(d[:, 0], d[:, 1]), np.hypot(d[:, 2], d[:, 3])); m = int(dist.argmax()); w[a + 1 + m] = most = min(most, int(np.ceil(dist[m])))
+        todo += [(a, a + 1 + m, most), (a + 1 + m, b, most)]
+    return np.c_[r, w]
+
+def growth(q, uv, f):
+    """a growing mesh: its strips, or where they do not make it, u as a plane over it. A strip has rows of three points, v = 0, 1, 0, the second in
+    the middle of the others, and four triangles from row to row"""
+    p, same = np.unique(np.c_[q, uv], axis=0, return_inverse=True); f = same.reshape(-1)[f]; strips = []
+    if len(f) % 4:
+        a = np.c_[np.ones(len(p)), p[:, :2]]; plane, *_ = np.linalg.lstsq(a, p[:, 2] / 65535, rcond=None)
+        assert abs(a @ plane * 65535 - p[:, 2]).max() < 1.5
+        return plane
+    for a, b, c, d in (map(set, t) for t in f.reshape(-1, 4, 3).tolist()):
+        (m,), (m_,) = a & b & c, b & c & d; (l_,), (r,) = a & b - {m}, c & d - {m_}; (l,), (r_,) = a - {m, l_}, d - {r, m_}
+        if not strips or strips[-1][-1] != (l, m, r): strips.append([(l, m, r)])
+        strips[-1].append((l_, m_, r_))
+    for s in strips:
+        l, m, r = p[np.array(s)].transpose(1, 0, 2)
+        assert not l[:, 3].any() and (m[:, 3] == 65535).all() and not r[:, 3].any() and (l[:, 2] == m[:, 2]).all() and (r[:, 2] == m[:, 2]).all()
+        assert (np.diff(m[:, 2]) >= 0).all() and abs(l + r - 2 * m)[:, :2].max() <= 1
+    return [way_along(np.c_[p[s[:, 0], :2], p[s[:, 2], :3]]) for s in map(np.array, strips)]
+
+def mesh(o, scale, rs, fine, hsla, hard=0, ramp=None, grow=None):
     p = np.concatenate(rs)
-    return NS(fine=fine, ox=o[0], oy=o[1], scale=scale, hard=hard, ramp=ramp, tris=tris, hsla=hsla, box=(*p.min(0), *p.max(0)), lods=[(0, rs)] if hard else levels(rs))
+    return NS(fine=fine, ox=o[0], oy=o[1], scale=scale, hard=hard, ramp=ramp, grow=grow, hsla=hsla, box=(*p.min(0), *p.max(0)), lods=[(0, rs)] if hard else levels(rs))
 
 def convert(me, grows):
     """a model's mesh -> meshes for the file"""
@@ -125,10 +154,16 @@ def convert(me, grows):
     def part(t, hard=0, *rest):
         rs = rings(q, t)
         return [mesh(o, scale, [q[r] if hard else snap((v[r] - o) / scale) for r in rs], [v[r] for r in rs], me['hsla'], hard, *rest)] if rs else []
-    if me['vc'] is None: return part(f, 0, None, (q, np.round(me['uv'] * 65535).astype(int), f) if grows else None)
+    if me['vc'] is None: return part(f, 0, None, growth(q, np.round(me['uv'] * 65535).astype(int), f) if grows else None)
     assert not grows
     c = np.stack([me['vc'] >> s & 255 for s in (16, 8, 0, 24)], 1) / 255; ps = pieces(q, f, c)
     return [x for t, r in ps for x in part(t, len(ps) > 1, r)]
+
+def growing(g):
+    """for the file"""
+    if not isinstance(g, list): return struct.pack('>HH3f', 0, 0, *g)
+    b = struct.pack('>%dH' % (1 + len(g)), len(g), *map(len, g))
+    return b + bytes(-len(b) % 4) + (np.concatenate(g) & 65535).astype('>u2').tobytes()
 
 def write(path, ents, finest, recs, keys, cards):
     """ents: flags and meshes of each entity, in drawing order; finest: pixels for a model unit it is ever drawn at;
@@ -148,8 +183,7 @@ def write(path, ents, finest, recs, keys, cards):
                 n = [len(r) for r in rs]; b = np.array(n, '>u2').tobytes()
                 head += struct.pack('>fHHI', tol, len(rs), sum(n), add('outlines', b + bytes(-len(b) % 4) + np.concatenate(rs).astype('>i2').tobytes()))
             r = add('ramps', me.ramp.astype('>f4').tobytes()) if me.ramp is not None else 0; t = 0
-            if me.tris:
-                q, uv, f = me.tris; t = add('triangles', struct.pack('>HH', len(q), len(f)) + np.c_[q & 65535, uv].astype('>u2').tobytes() + f.astype('>u2').tobytes())
+            if me.grow is not None: t = add('growing', growing(me.grow))
             at[id(me)] = add('meshes', struct.pack('>HH3f4h4f2I', me.hard, len(lods), me.ox, me.oy, me.scale, *me.box, *me.hsla, r, t) + head)
     lists = {}
     for _, ms in ents:
@@ -159,7 +193,7 @@ def write(path, ents, finest, recs, keys, cards):
     for (e, t), (then, r) in sorted(recs.items(), reverse=True): at[e, t] = add('records', struct.pack('>fI', t / HZ, at.get((e, then), 0)) + r)
     def key(bg, rs): return add('keys', struct.pack('>3BxHxx%dI' % len(rs), *np.round(np.clip(bg, 0, 1) * 255).astype(int), len(rs), *[at[r] for r in rs]))
     index = add('keys', b''.join(struct.pack('>fI', t / HZ, key(*keys[t])) for t in sorted(keys))); cards = [key(*c) for c in cards]
-    out[:32] = struct.pack('>8I', 0x4d534731, len(out), len(keys), index, len(ents), table, *cards)
+    out[:32] = struct.pack('>8I', 0x4d534732, len(out), len(keys), index, len(ents), table, *cards)
     with open(path + '.tmp', 'wb') as f: f.write(out)
     _o.replace(path + '.tmp', path)
     return size
@@ -358,7 +392,9 @@ def bake(first):
                     if s.flags & 33 and abs(s.col - np.eye(4)).max() > 1e-6:
                         assert not (s.col[:3] * (1 - np.eye(4)[:3])).any()
                         bits |= COL; extra += struct.pack('>7f', *np.diag(s.col), *s.col[3, :3])
-                    if s.flags & V_GROW and any(e in states(x)[1] and states(x)[1][e].part for x in looks if near[0] <= x <= near[1]): bits |= GROW; extra += struct.pack('>4f', *s.grow)
+                    if s.flags & V_GROW and any(e in states(x)[1] and states(x)[1][e].part for x in looks if near[0] <= x <= near[1]):
+                        assert not s.grow[1] and s.grow[2] >= .5 or all(isinstance(m.grow, list) for m in s.group.meshes)
+                        bits |= GROW; extra += struct.pack('>4f', *s.grow)
                     recs[e, t] = near[1], struct.pack('>HBB8f', e, bits, flips[t], *s.piv, *s.m[:2].reshape(-1)) + extra
                     count[sc, 'records'] += 1; count[sc, 'jumps'] += near[1] - t == 1; count[sc, 'flips'] += flips[t] > 0
                     count[sc, 'too large'] += bool(abs(s.h[:2, :2]).max() > LARGEST and not bare(s))

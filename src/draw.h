@@ -51,7 +51,7 @@ extern int draw_fine;                           /* 1: 4 sample lines a row whate
 #ifdef HOST                     /* what a picture is made of, counted for tools/counts.py */
 enum { T_SHAPE, T_RING, T_POINT, T_EDGE, T_LEFT, T_SHAPEBAND, T_PIECE, T_CROSS, T_CLAMP, T_ROW, T_BLOCK, T_QUIET, T_CELL,
 	T_FULLRUN, T_BLENDRUN, T_FULLPX, T_BLENDPX, T_BLENDNEW, T_RAMPPX, T_RAMPBLENDPX, T_HIT, T_TILTED, T_MASKED,
-	T_CHUNK, T_STILLPX, T_STILLBLENDPX, T_VIEW, T_CUT, T_N };
+	T_CHUNK, T_STILLPX, T_STILLBLENDPX, T_VIEW, T_N };
 extern long tally[T_N];
 #define COUNT(i, n) (tally[i] += (n))
 #else

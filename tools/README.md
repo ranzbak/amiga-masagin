@@ -143,8 +143,8 @@ and all ten do. The other parents use the mean, 8.3 ms. For the leaves and thorn
 
 # masagin.dat (2026-12-28)
 
-How it is made and why is in `docs/plan.md` 4.1, how to read it in `src/data.h`. 14,007,288 bytes: outlines 2,949,060, meshes
-180,360, triangles of growing shapes 534,576, gradients 58,128, entities 26,352, records 9,743,664, keys 515,116.
+How it is made and why is in `docs/plan.md` 4.1, how to read it in `src/data.h`. 13,598,064 bytes: outlines 2,949,060, meshes
+180,360, rows of growing shapes 125,352, gradients 58,128, entities 26,352, records 9,743,664, keys 515,116.
 
 **Against the reference**, mean absolute difference of the 640x360 pictures without blur, 0 to 255; `make datcheck` fails at 1.0:
 

@@ -5,7 +5,7 @@ import csv, os, subprocess, sys
 HZ, SCENE, COPY = 113.44e6, 64 * 60 / 130, 1.8e6       # COPY: a picture of 640x360 to the card
 NAMES = 'flutepart bellydub mysticdub stallingangle sidrevival betterland sugarfairy itsallright eternalhappiness turbulences aurevoir readysteadygo evolution alienvisit showdown credits'.split()
 # clocks for one of each with AMMX, fitted to the pictures below, cache misses and all; clear: a picture of 640x360
-COST = {'points': 202, 'tilted': 82.7, 'cuts': 2100, 'edges': 149, 'rings': 100, 'shapes': 1500, 'views': 1130, 'shapebands': 425, 'pieces': 171,
+COST = {'points': 202, 'tilted': 82.7, 'edges': 149, 'rings': 100, 'shapes': 1500, 'views': 1130, 'shapebands': 425, 'pieces': 171,
         'hits': 22.4, 'clamped': 7.83, 'rows': 307, 'blocks': 20.6, 'fullruns': 37.1, 'blendruns': 209, 'fullpx': 0.753, 'blendpx': 0.988, 'blendnew': 12.8,
         'chunks': 11.8, 'stillpx': 0.999, 'stillblendpx': 12.1, 'masked': 11.9, 'clear': 109000}
 # M clocks of play_frame() in the simulation, caches empty before each: time, as the player draws it, and without copies where it draws some

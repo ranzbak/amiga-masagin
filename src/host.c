@@ -66,7 +66,7 @@ static int order(void)
 int main(int n, char **argv)
 {
 	static const char *const names[T_N] = { "shapes", "rings", "points", "edges", "lefts", "shapebands", "pieces", "crossings", "clamped", "rows", "blocks", "quiet", "busy",
-		"fullruns", "blendruns", "fullpx", "blendpx", "blendnew", "ramppx", "rampblendpx", "hits", "tilted", "masked", "chunks", "stillpx", "stillblendpx", "views", "cuts" };
+		"fullruns", "blendruns", "fullpx", "blendpx", "blendnew", "ramppx", "rampblendpx", "hits", "tilted", "masked", "chunks", "stillpx", "stillblendpx", "views" };
 	int w = 640, i; long size;
 	const char *what;
 	FILE *f;

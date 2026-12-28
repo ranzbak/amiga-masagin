@@ -19,7 +19,9 @@ simulated runs, in C and in AMMX, equals the PC's.
 4. **Edges and points in whole numbers.** What the core is slow at: a float to a data register (about 26 clocks), a comparison of floats (11), a
    store to memory that is not in the cache (34 for 64 bytes), a long on the stack across two cache lines (17). So numbers go by memory, with
    1.5 * 2^23 added to them, floats are compared by their bits, and big local arrays are static.
-5. **Triangles of growing shapes become a strip**, one ring without the inner edges, which would cancel.
+5. **Growing shapes by their two sides**, not by triangles: up to where the shape ends, and only the rows that the size on the picture asks for (`tol` in
+   `src/data.h`), as levels of detail do for outlines. Before that a vine at rest took 3 to 4 M clocks a picture: of its 1,680 triangles 470 were cut each time,
+   at 2,050 clocks a cut, and there were no levels.
 
 ## The loops
 A span is a row of a shape with both its soft ends and the gap to the next.

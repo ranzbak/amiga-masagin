@@ -13,7 +13,7 @@ class Dat:
     def __init__(s, path):
         s.d = open(path, 'rb').read(); s.seen = {}
         magic, size, s.nkey, keys, s.nent, s.ents, *s.cards = s.u('8I', 0)
-        assert magic == 0x4d534731 and size == len(s.d), 'not a masagin.dat'
+        assert magic == 0x4d534732 and size == len(s.d), 'not a masagin.dat'
         s.times = s.a('f4', 2 * s.nkey, keys)[::2]; s.keys = s.a('u4', 2 * s.nkey, keys)[1::2].tolist()
     def u(s, f, at): return struct.unpack_from('>' + f, s.d, at)
     def a(s, t, n, at): return np.frombuffer(s.d, '>' + t, n, at).astype(t)
@@ -24,12 +24,12 @@ class Dat:
     def mesh(s, at):
         if at in s.seen: return s.seen[at]
         me = NS(); me.hard, nlod, me.ox, me.oy, me.scale = s.u('HH3f', at)
-        me.box = s.u('4h', at + 16); me.hsla = s.a('f4', 4, at + 24); ramp, tris = s.u('2I', at + 40)
+        me.box = s.u('4h', at + 16); me.hsla = s.a('f4', 4, at + 24); ramp, grow = s.u('2I', at + 40)
         me.ramp = s.a('f4', 12, ramp).reshape(3, 4) if ramp else None
-        me.tris = None; me.lods = []
-        if tris:
-            n, nt = s.u('HH', tris); p = s.a('u2', 4 * n, tris + 4).reshape(n, 4)
-            me.tris = p[:, :2].astype('i2'), p[:, 2:] / np.float32(65535), s.a('u2', 3 * nt, tris + 4 + 8 * n).reshape(nt, 3)
+        me.grow = None; me.rows = (); me.lods = []
+        if grow:
+            n, = s.u('H', grow); rows = s.u('%dH' % n, grow + 2); me.grow = s.a('i2', 6 * sum(rows), grow + (2 * n + 5 & ~3)).reshape(-1, 6) if n else s.a('f4', 3, grow + 4)
+            me.rows = rows
         for i in range(nlod):
             tol, nr, n, r = s.u('fHHI', at + 48 + 12 * i)
             me.lods.append((tol, s.a('u2', nr, r).astype(int), s.a('i2', 2 * n, r + (2 * nr + 3 & ~3)).reshape(n, 2)))
@@ -70,10 +70,17 @@ def inside(g, gy, gz, gw, u, v):
     """growing: the distances from the two cuts, src/data.h"""
     return np.c_[-0.1 - u if g <= 0 else 1.1 - u if g >= 1 else (g - u) * gz * 64, v - 1 + (1 - gy) + gy * np.clip((g - u) * gw, -0.1, 1.1)]
 
+def triangles(me):
+    """of a growing mesh of strips: points, their u and v, triangles"""
+    r = me.grow.astype('f4'); a, b = r[:, :2], r[:, 2:4]; u = me.grow[:, 4].astype('u2') / np.float32(65535)
+    i = 3 * np.delete(np.arange(len(r)), np.cumsum(me.rows) - 1)
+    return np.stack((a, (a + b) / 2, b), 1).reshape(-1, 2), np.c_[np.repeat(u, 3), np.tile((0, 1, 0), len(r))], (i[:, None, None] + ((0, 1, 3), (1, 4, 3), (1, 2, 4), (2, 5, 4))).reshape(-1, 3)
+
 def corners(box): x0, y0, x1, y1 = box; return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 
-def clip(p, lens):
-    """the parts of closed rings of points (x, y, w) in front of the eye, still closed"""
+def clip(p, lens, d=None):
+    """the parts of closed rings of points (x, y, w) in front of the eye, still closed; or those where d > 0"""
+    if d is not None: q, lens = clip(np.c_[p[:, :2], d + NEAR], lens); return q[:, :2], lens
     ok = p[:, 2] > NEAR
     if ok.all(): return p, lens
     last = np.cumsum(lens); nxt = np.arange(1, len(p) + 1); nxt[last - 1] = last - lens      # each point's follower
@@ -114,11 +121,12 @@ def records(dat, recs):
             col = dump.mesh_color(dict(hsla=me.hsla), r.col) if flags & 33 else np.ones(4)
             px = pixels(me, r)
             if px is None or flags & 32 and col[3] == 0: continue
-            if r.grow is not None:
-                xy, uv, f = me.tris; d = inside(*r.grow, *uv.T)
+            if r.grow is not None and len(me.rows):
+                xy, uv, f = triangles(me); d = inside(*r.grow, *uv.T)
                 p = view(xy, me, r)
                 out.append(dump.triangles(flags, f, p[:, 0] / p[:, 2], p[:, 1] / p[:, 2], p[:, 2] * dump.NEAR / NEAR, np.tile(col, (len(p), 1)), d)); continue
             tol, lens, xy = me.lods[level(me, px)]
+            if r.grow is not None and r.grow[0] < 1: xy, lens = clip(xy, lens, r.grow[0] - me.grow[0] - xy @ me.grow[1:])
             ed = edges(*clip(view(xy, me, r), lens))
             if not len(ed): continue
             s = np.array([[0, 0, 1], [W, 0, 1], [0, H, 1.0]]); c = np.tile(col, (3, 1)); w = np.ones(3)
