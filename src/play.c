@@ -302,20 +302,20 @@ static void outline(const DatMesh *me, const DatLod *l, const View *v)
 static f32 limit(f32 v, f32 a, f32 b) { return v < a ? a : v > b ? b : v; }
 /* what 1 of a pixel, at 2560 pixels a row as in the video, is in the texture of 256 that cuts the original's growing shapes, 1 to 16; so many 256ths
    of a distance wide is a soft end: texels() in tools/rast.c */
-static f32 softness(const Corner *q)
+static f32 softness(const Corner *p, const Corner *q, const Corner *r)
 {
-	const f32 u = 1 / q[0].w, v = 1 / q[1].w, w = 1 / q[2].w, x = q[0].x * u, y = q[0].y * u;
-	const f32 ax = q[1].x * v - x, ay = q[1].y * v - y, bx = q[2].x * w - x, by = q[2].y * w - y, det = ax * by - bx * ay;
+	const f32 u = 1 / p->w, v = 1 / q->w, w = 1 / r->w, x = p->x * u, y = p->y * u;
+	const f32 ax = q->x * v - x, ay = q->y * v - y, bx = r->x * w - x, by = r->y * w - y, det = ax * by - bx * ay;
 	f32 gx = 0, gy = 0, wide;
 	int k;
 	for (k = 0; k < 2; k++) {
-		const f32 a = q[1].d[k] - q[0].d[k], b = q[2].d[k] - q[0].d[k], x_ = a * by - b * ay, y_ = b * ax - a * bx;
+		const f32 a = q->d[k] - p->d[k], b = r->d[k] - p->d[k], x_ = a * by - b * ay, y_ = b * ax - a * bx;
 		gx += x_ * x_; gy += y_ * y_;
 	}
 	wide = __builtin_sqrtf(gx > gy ? gx : gy) * (PIX * 256 * draw_w / 2560.f);
 	return abs_(det) * 16 < wide ? 16 : abs_(det) > wide ? 1 : wide / abs_(det);
 }
-/* The triangles of a growing shape are a strip mostly: one that has an edge in common with the ring so far becomes a part of it. The edge of both is gone
+/* The triangles of a growing shape, or what is left of them, are a strip mostly: one that has an edge in common with the ring so far becomes a part of it. The edge of both is gone
    then, which would cancel, but at the price of two edges and their crossings. The place where the ring grows lies between its two halves,
    strip[0] to [low] and [high] to the end */
 static Pt strip[GROWPOINTS];
@@ -332,29 +332,65 @@ static void strip_end(void)
 	}
 	low = 0; high = GROWPOINTS;
 }
-static void strip_add(const Pt *t)
+static void strip_add(const Pt *t, int m)
 {
 	static const s16 where[5] = { 0, -1, 1, -2, 2 };
-	const int n = low + GROWPOINTS - high;
-	int i, k;
+	int n = low + GROWPOINTS - high, i, k;
+	if (n + m > GROWPOINTS) { strip_end(); n = 0; }
 	#define ON_RING(e) (strip + ((e) < low ? (e) : (e) - low + high))
 	for (i = 0; i < 5 && n; i++) {
 		int e = low - 1 + where[i];
 		const Pt *p, *q;
 		if (e < 0) e += n; else if (e >= n) e -= n;
 		p = ON_RING(e); q = e + 1 == n ? ON_RING(0) : ON_RING(e + 1);
-		for (k = 0; k < 3; k++) {
-			const Pt *const a = t + k, *const b = t + (k == 2 ? 0 : k + 1);
+		for (k = m; k--; ) {
+			const Pt *const a = t + k, *const b = t + (k == m - 1 ? 0 : k + 1);
 			if (a->x != q->x || a->y != q->y || b->x != p->x || b->y != p->y) continue;
 			while (low > e + 1) strip[--high] = strip[--low];
 			while (low < e + 1) strip[low++] = strip[high++];
-			strip[low++] = t[k ? k - 1 : 2];
-			if (low == high) strip_end();
+			for (i = 2; i < m; i++) strip[low++] = t[k + i < m ? k + i : k + i - m];
 			return;
 		}
 	}
 	strip_end();
-	for (; low < 3; low++) strip[low] = t[low];
+	for (; low < m; low++) strip[low] = t[low];
+}
+/* A triangle cut by the two ends of growing: feed() does the same, but for any ring and all planes. Gives how many points there are. The next
+   triangle has one of the edges, too, and so one of the cuts: the last two are kept */
+typedef struct { const Corner *a, *b; Pt at; } Cut;
+static Cut kept[2];
+static int ends(Pt *out, const Corner *c, const Pt *at_, const int *j, f32 more)
+{
+	Corner made[2];                                 /* by the first end */
+	Pt at[2];
+	struct { const Corner *c; const Pt *at; f32 d; } p[2][5], *from = p[0], *to = p[1], *swap;
+	int n = 3, m, i, k, all, two = 0, three = 0;
+	for (i = 0; i < 3; i++) { from[i].c = c + j[i]; from[i].at = at_ + j[i]; from[i].d = c[j[i]].d[0] + more; }
+	for (k = 0; k < 2; k++) {
+		for (all = i = 0; i < n; i++) { if (k) from[i].d = from[i].c->d[1]; all += (int)BITS(from[i].d) > 0; }
+		if (all == n) continue;
+		for (m = i = 0; i < n; i++) {
+			const int next = i == n - 1 ? 0 : i + 1, is = (int)BITS(from[i].d) > 0;
+			if (is) to[m++] = from[i];
+			if (is != ((int)BITS(from[next].d) > 0)) {                      /* always from the point inside: two triangles with this edge get the same */
+				const int in = is ? i : next, no = is ? next : i;
+				const Corner *const a = from[in].c, *const b = from[no].c;
+				Cut *l = kept;
+				if (!k || ((l->a != a || l->b != b) && ((++l)->a != a || l->b != b))) {
+					const f32 f = from[in].d / (from[in].d - from[no].d), x = a->x + (b->x - a->x) * f, y = a->y + (b->y - a->y) * f, w = a->w + (b->w - a->w) * f, by = 1 / w;
+					Pt *to_ = at + two;
+					if (k) { l = kept + three; l->a = a; l->b = b; to_ = &l->at; }
+					else { made[two].x = x; made[two].y = y; made[two].w = w; made[two].d[1] = a->d[1] + (b->d[1] - a->d[1]) * f; to[m].c = made + two++; }
+					to_->x = cut_off(x * by); to_->y = cut_off(y * by); to[m++].at = to_;
+				} else to[m++].at = &l->at;
+				three = l == kept;
+			}
+		}
+		n = m; swap = from; from = to; to = swap;
+	}
+	for (i = 0; i < n; i++) out[i] = *from[i].at;
+	if (two) kept[0].a = kept[1].a = 0;             /* made[] is another one next time */
+	return n;
 }
 /* a shape partly grown: its triangles, all turned the same way, as rings of one shape: the edges inside cancel. Its end is soft where part, -.5 to
    .5, differs between its copies */
@@ -362,40 +398,42 @@ static void triangles(const DatMesh *me, const View *v, const f32 *grow, f32 par
 {
 	static Corner c[GROWPOINTS];
 	static Pt at_[GROWPOINTS];                      /* the same divided */
-	const f32 whole = part ? 1 / 32.f : 0;
+	static u8 side[GROWPOINTS];                     /* 1: not inside of both ends; 2, 4: not outside of the one, the other; 8: c is without x, y and w yet */
+	static any32 xy[GROWPOINTS];
+	const f32 whole = part ? 1 / 32.f : 0, none = -whole, least = -.1f, most = 1.1f;
 	const DatTris *const t = AT(DatTris, F32(me->tris));
 	const f32 *const m = v->m, g = grow[0], gy = grow[1], gz = grow[2], gw = grow[3];
-	int n = F16(t->npoint), i, k;
+	int n = F16(t->npoint), i, k, near;             /* near: only the ends of growing cut it */
 	const u16 *p = (const u16 *)(t->p + n);
 	if (n > GROWPOINTS) { draw_lost++; return; }
+	kept[0].a = kept[1].a = 0;
 	COUNT(T_TILTED, n);
 	for (i = 0; i < n; i++) {
-		const f32 x = F16(t->p[i].x), y = F16(t->p[i].y), u = F16(t->p[i].u) * (1 / 65535.f), at = F16(t->p[i].v) * (1 / 65535.f);
-		corner(c + i, m, x, y);
+		const f32 u = F16(t->p[i].u) * (1 / 65535.f), at = F16(t->p[i].v) * (1 / 65535.f), wide = (g - u) * gw;
 		c[i].d[0] = g <= 0 ? -.1f - u : g >= 1 ? 1.1f - u : (g - u) * gz * 64;
-		c[i].d[1] = at - gy + gy * limit((g - u) * gw, -.1f, 1.1f);
-		if (!v->cut) { const f32 w = 1 / c[i].w; at_[i].x = cut_off(c[i].x * w); at_[i].y = cut_off(c[i].y * w); }
+		c[i].d[1] = at - gy + gy * (BITS(wide) > BITS(least) ? least : (int)BITS(wide) > (int)BITS(most) ? most : wide);
+		side[i] = ((int)BITS(c[i].d[0]) < (int)BITS(whole) || BITS(c[i].d[1]) >> 31) | (part ? !(BITS(c[i].d[0]) >= BITS(none)) : (int)BITS(c[i].d[0]) > 0) << 1 | ((int)BITS(c[i].d[1]) > 0) << 2 | 8;
+		xy[i] = *(const any32 *)&t->p[i].x;
 	}
+	{ int box[5] = { 0 }; near = !v->cut && move_tilted(at_, (const s16 *)xy, n, m, box) == n; }
 	for (n = F16(t->ntri); n; n--, p += 3) {
-		int j[3], in = 0, out = 0;
-		f32 area = 0;
-		for (i = 0; i < 3; i++) {
-			const Corner *const q = c + (j[i] = F16(p[i]));
-			in += q->d[0] >= whole && q->d[1] >= 0; out |= (q->d[0] > -whole) | (q->d[1] > 0) << 1;
-		}
-		if (out != 3) continue;
-		for (i = 0, k = 2; i < 3; k = i++) area += (f32)F16(t->p[j[k]].x) * F16(t->p[j[i]].y) - (f32)F16(t->p[j[k]].y) * F16(t->p[j[i]].x);
-		if (area == 0) continue;
-		if (area < 0) { i = j[0]; j[0] = j[2]; j[2] = i; }
-		if (in == 3 && !v->cut) {
-			Pt a[3];
+		int j[3] = { F16(p[0]), F16(p[1]), F16(p[2]) };
+		f32 area;
+		const int of_ = side[j[0]] | side[j[1]] | side[j[2]];
+		const __typeof__(*t->p) *const a_ = t->p + j[0], *const b_ = t->p + j[1], *const c_ = t->p + j[2];
+		if ((of_ & 6) != 6) continue;
+		area = (f32)(F16(b_->x) - F16(a_->x)) * (F16(c_->y) - F16(a_->y)) - (f32)(F16(b_->y) - F16(a_->y)) * (F16(c_->x) - F16(a_->x));
+		if (!SIZE(area)) continue;
+		if (!near || of_ & 1) for (i = 0; i < 3; i++) if (side[j[i]] & 8) { corner(c + j[i], m, F16(t->p[j[i]].x), F16(t->p[j[i]].y)); side[j[i]] ^= 8; }
+		if (BITS(area) >> 31) { i = j[0]; j[0] = j[2]; j[2] = i; }
+		if (near) {
+			Pt a[5];
 			for (i = 0; i < 3; i++) a[i] = at_[j[i]];
-			strip_add(a);
+			k = !(of_ & 1) ? 3 : ends(a, c, at_, j, part ? part * softness(c + j[0], c + j[1], c + j[2]) * (1 / 256.f) : 0);
+			if (k > 2) strip_add(a, k);
 		} else {
-			Corner q[3];
-			for (i = 0; i < 3; i++) q[i] = c[j[i]];
-			if (part) { const f32 more = part * softness(q) * (1 / 256.f); q[0].d[0] += more; q[1].d[0] += more; q[2].d[0] += more; }
-			for (i = 0; i < 3; i++) feed_in(v->cut | 3 << P_ENDS, q + i);
+			const f32 more = part ? part * softness(c + j[0], c + j[1], c + j[2]) * (1 / 256.f) : 0;
+			for (i = 0; i < 3; i++) { Corner q = c[j[i]]; q.d[0] += more; feed_in(v->cut | 3 << P_ENDS, &q); }
 			feed_end(v->cut | 3 << P_ENDS);
 		}
 	}
