@@ -10,13 +10,11 @@ T=$(ls -d ~/.vscode/extensions/bartmanabyss.amiga-debug-*/bin/linux/opt/bin | ta
 part=${1:-255}; shift || true
 sim=$(cat build/sim.path) b=build/bench
 d=$(mktemp -d); trap 'rm -r "$d"' EXIT
-# the plan's decoder, from phase 5
-[ -f src/adpcm.h ] && cp src/adpcm.h $b/adpcm.h || git show main:src/adpcm.h > $b/adpcm.h
-gcc -O2 -fwrapv -DHOST "-DPART=$part" "$@" -Wall -Wextra -Wno-parentheses -Wno-sign-compare -I$b tools/bench/main.c -lm -o $b/host
+gcc -O2 -fwrapv -DHOST "-DPART=$part" "$@" -Wall -Wextra -Wno-parentheses -Wno-sign-compare -Isrc tools/bench/main.c -lm -o $b/host
 $b/host $b/blob $b/shots > "$d/names"
 # longs at multiples of 4 (-malign-int); without -mno-strict-align GCC then takes each 32-bit argument from the stack in two halves
 ${T}gcc -m68060 -mhard-float -malign-int -mno-strict-align -Ofast -fsingle-precision-constant -fwrapv -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns -w \
-  -g -flto -flto-partition=one -fwhole-program "-DPART=$part" "$@" -I$b -Wl,--defsym=OFF=${OFF:-0},-T,tools/bench/ld.x tools/bench/main.c src/ammx.S src/lines.S -o $b/bench.elf 2>&1 | { grep -v RWX || true; }
+  -g -flto -flto-partition=one -fwhole-program "-DPART=$part" "$@" -Isrc -Wl,--defsym=OFF=${OFF:-0},-T,tools/bench/ld.x tools/bench/main.c src/ammx.S src/lines.S -o $b/bench.elf 2>&1 | { grep -v RWX || true; }
 python3 tools/bench/elf2bin.py $b/bench.elf "$d/bin"
 s=; [ $((part & 64)) = 0 ] || s=$b/shots
 python3 - "$d/bin" $b/blob $s > "$d/hex" <<'P'

@@ -14,7 +14,7 @@ typedef struct { int x, dx; s16 y, end; u16 next; s16 w; } Edge;        /* x: 16
 
 #ifdef HOST                     /* what a picture is made of; names in main.c */
 enum { T_SHAPE, T_RING, T_POINT, T_EDGE, T_LEFT, T_SHAPEBAND, T_PIECE, T_CROSS, T_CLAMP, T_LEFTROW, T_ROW, T_BLOCK, T_QUIET, T_CELL,
-	T_FULLRUN, T_BLENDRUN, T_FULLPX, T_BLENDPX, T_BLENDNEW, T_RAMPPX, T_RAMPBLENDPX, T_SKIPPED, T_HIT, T_N };
+	T_FULLRUN, T_BLENDRUN, T_FULLPX, T_BLENDPX, T_BLENDNEW, T_RAMPPX, T_RAMPBLENDPX, T_HIT, T_N };
 static long tally[T_N];
 #define COUNT(i, n) (tally[i] += (n))
 #else
@@ -408,23 +408,6 @@ static void to_565(u32 *out, const u32 *in, int n)
 #endif
 	c_to_565(out, in, n);
 }
-/* to_card() of src/copy.h leaves out only what stays black or white. This one, whatever stays in one colour: was[] has the colour of each
-   block of 8 pixels, or MIXED, a green that then always counts as mixed */
-#define MIXED 0x07c1
-INLINE void to_card_any(u32 *d, const u32 *s, u16 *was, int n)
-{
-	do {
-		const u32 a = s[0];
-		const u16 c = a;
-		if (a == s[1] && a == s[2] && a == s[3] && a >> 16 == c && c != MIXED) {
-			if (*was == c) { COUNT(T_SKIPPED, 1); d += 4; s += 4; was++; continue; }
-			*was = c;
-		} else *was = MIXED;
-		was++;
-		d[0] = a; d[1] = s[1]; d[2] = s[2]; d[3] = s[3]; d += 4; s += 4;
-	} while (--n);
-}
-
 /* --------------------------------------------------------------------- 4: points */
 static __attribute__((noinline)) void move_flat(Pt *out, const s16 *p, int n, const float *m)
 {

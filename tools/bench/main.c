@@ -160,7 +160,7 @@ static void a_rest(void)        /* the way out: 16 rows; points */
 	int i, n;
 	for (n = 0; n < 2; n++) for (ammx = 0; ammx < 2; ammx++) BENCH(NAME("32 bits to 565, %s, %s", n ? "each pixel another" : "one colour", by[ammx]), "pixel", W * 16, paint(band, W * 8, n), { for (i = 0; i < 16; i++) to_565(line, band + (i & 7) * W, W / 2); }, line, W / 2);
 	for (out_how = 1; out_how < 3; out_how++) for (n = 0; n < 2; n++) BENCH(NAME("to_card%s, %s", out_how == 1 ? "" : "_any", n ? "each pixel another" : "one colour, there already"), "pixel", W * 16,
-		{ paint(band, W * 4, n); if (!n) lines_out(band); }, lines_out(band), card, 1);
+		{ paint(band, W * 4, 1); if (!n) { for (i = 0; i < W * 4; i++) band[i] = 0x30403040; lines_out(band); } }, lines_out(band), card, 1);
 	out_how = 1; BENCH("to_card, black, there already", "pixel", W * 16, { for (i = 0; i < W * 4; i++) band[i] = 0; lines_out(band); }, lines_out(band), card, 1);
 	seed = 5; for (i = 0; i < 2048; i++) raw[i] = (int)rnd() >> 21;
 	BENCH("points, floats", "point", 1024, , move_flat(points, raw, 1024, m), &r, 1);
@@ -189,10 +189,10 @@ static void a_sound(void)       /* and AGA */
 static void pictures(int others)
 {
 	static const struct { int ls, bs, deep, ammx; } how[] = { { 2, 3, 0, 1 }, { 1, 3, 0, 1 }, { 2, 3, 0, 0 }, { 2, 4, 0, 1 }, { 2, 3, 1, 1 } };
-	static const char hows[] = { 5, 1, 3 };         /* others: how many of these for the first of the demo; polygons */
+	static const char hows[] = { 5, 1, 3, 3, 1, 3 };        /* others: how many of these for the demo's; polygons */
 	static const char *const part[5] = { "  made", "  cleared", "  edges", "  resolved", "  out" };
 	int p, k, i;
-	for (p = others ? 0 : blob[1]; p < (others ? blob[1] + 3 : blob[0]); p++) for (k = others && p >= blob[1]; k < (others && p >= blob[1] ? hows[p - blob[1]] : 1); k++) {
+	for (p = others ? 0 : blob[1]; p < (others ? blob[1] + 6 : blob[0]); p++) for (k = others && p >= blob[1]; k < (others && p >= blob[1] ? hows[p - blob[1]] : 1); k++) {
 		const int *const in = blob + blob[2 + p];
 		u32 t;
 		out_how = p >= blob[1] && !k ? 2 : 0; ammx = how[k].ammx;
@@ -228,16 +228,12 @@ static void copies(void)
 			const u32 *const s = before + 4 * i, a = s[0]; const int flat = a == s[1] && a == s[2] && a == s[3];
 			was[i] = !flat ? 0 : !a ? 1 : (a | 0x200020) == ~0u ? 2 : 0; was_any[i] = flat && a >> 16 == (a & 0xffff) && (u16)a != MIXED ? a : MIXED;
 		}
-		COUNT(T_SKIPPED, -tally[T_SKIPPED]);
 		FLUSH;
 		for (y = 0; y < H; y += 8) {
 			for (i = 0; i < W / 2 * 8; i++) band[i] = after[y * (W / 2) + i];
 			t = clock_(); for (i = 0; i < 8; i++) out(y + i, band + i * (W / 2), 0); all += clock_() - t;
 		}
 		report(NAME("picture %d, %s", p, how[out_how]), "picture", 1, all, all, out_how == 1 ? 0 : sum_of(was_any, -W * H / 16));
-		#ifdef HOST
-		if (out_how == 2) printf("# %ld of %d blocks left out\n", tally[T_SKIPPED], W * H / 8);
-		#endif
 	}
 }
 #ifndef PART                    /* what to run: see bench.sh */
@@ -262,7 +258,7 @@ __attribute__((used, externally_visible)) int main(void)
 {
 	/* what a band needs lies side by side; the pictures come at $80000; the card is not cached */
 	band = (u32 *)0x100000; cells = (s16 *)0x10b000; marks = (u8 *)0x110400; line = (u32 *)0x111c00; heads = (u16 *)0x113000;
-	was = (u8 *)0x124000; edge = (Edge *)0x140000; was_any = (u16 *)0x240000; frame = (u32 *)0x300000; card = (u32 *)0x01600000; blob = (const int *)0x80000; shots = (u32 *)0x400000;
+	was = (u8 *)0x124000; edge = (Edge *)0x140000; was_any = (u16 *)0x240000; frame = (u32 *)0x300000; card = (u32 *)0x01700000; blob = (const int *)0x80000; shots = (u32 *)0x400000;
 	go(PART);
 	return 0;
 }

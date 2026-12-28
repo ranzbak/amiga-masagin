@@ -150,7 +150,7 @@ static void skips(float t)
 int main(int argc, char **argv)
 {
 	static const char *const names[T_N] = { "shapes", "rings", "points", "edges", "lefts", "shapebands", "pieces", "crossings", "clamped", "leftrows", "rows", "blocks", "quiet", "busy",
-		"fullruns", "blendruns", "fullpx", "blendpx", "blendnew", "ramppx", "rampblendpx", "skipped", "hits" };
+		"fullruns", "blendruns", "fullpx", "blendpx", "blendnew", "ramppx", "rampblendpx", "hits" };
 	const char *const what = argc > 1 ? argv[1] : ""; float t; int i;
 	#define ROOM(n) aligned_alloc(16, (n) + 15 & ~15)
 	band = ROOM(W * 4 * 16); cells = ROOM(STRIDE * 2 * 16); marks = ROOM(MARKS * 16); line = ROOM(W * 4 + 64); heads = ROOM(200000); edge = ROOM(MAXEDGE * sizeof(Edge));
