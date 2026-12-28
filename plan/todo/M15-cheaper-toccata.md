@@ -4,12 +4,12 @@
 Through AHI it takes **11.9 % of the processor** (board, `docs/board.md`): about 300 clocks for each stereo sample. All times of a picture are 1.14 times as long for it. Without, 14.3 pictures a second would be about 16 (estimate).
 
 Where it goes: `toccata.library` 12.0, below AHI, writes the samples to the card **one byte at a time** (its loop at file offset $3338: four `move.b (a6)+,(a5)` and a `dbf`; or `movep.l`, also a bus cycle a byte).
-That is 176,400 writes a second over the chip bus. At four 7 MHz clocks each, about 0.56 us, they are 10 % of the processor (estimate): most of the 11.9. AHI itself, with its mixing, has the small rest.
+That is 176,400 writes a second over the chip bus. They take 10.0 % of the processor (measured, see Notes): most of the 11.9. AHI itself, with its mixing, has the small rest.
 
 The card in the core takes 16 bits at once: `rtl/openaars/toccata/toccata.sv`, `CODEC_FIFO`, puts the low byte in first, then the high one. So a sample as the Amiga has it can go out as it is.
 
 Ways:
-1. A changed `toccata.library` that writes words: half the writes, about 6 to 7 % left (estimate). For all programs with AHI, without a change to them. For Paul's machine only, the library is not ours to give away.
+1. A changed `toccata.library` that writes words: half the writes, about 6.8 % left. For all programs with AHI, without a change to them. For Paul's machine only, the library is not ours to give away.
 2. The demo feeds the card itself, without AHI and the library: about 5 % (estimate), with AHI off the card and a clean exit. Gains little over 1.
 3. The core: the Toccata reads its samples from memory by itself, about 0 %, or its FIFO is reached over a faster way than the chip bus. Needs a driver as well. Paul decides.
 
@@ -24,3 +24,7 @@ The measurement: `make TocTest` (`tools/toctest/toctest.c`), on the board `TocTe
 - 2026-12-28, board, Paul: with `AHItoccataNoTask` set to 1 the sound takes 11.8 % (11.9 before). So the change of tasks is not it; nor is the mixing (M22).
 - How long one write to the card takes is not measured. 0.56 us (four 7 MHz clocks) would leave 2 % for AHI and the rest of the library, 0.35 us (a word to chip RAM, if 5.8 MB/s is two words a long) 6 %.
   In the second case way 2 beats way 1 clearly: 3 % against 9. Measure it before building either: a small program that times byte, word and long writes to the FIFO.
+- 2026-12-28, board, image p8a, `TocTest`: **a write to the FIFO takes 569 ns, a byte or a word**, a long 1,134 (two cycles). All bytes arrive: 64, 128 and 256 of 64 writes, of a word the low byte first
+  (what is read back lags by one byte). For 44.1 kHz 16 bit stereo: bytes 10.0 % of the processor, words and longs 5.0 %.
+  So of the 11.8 % the library's byte writes take 10.0, AHI and all the rest 1.8. Way 1 leaves about 6.8 %, way 2 about 5.
+  Chip RAM takes a long in one cycle (920 ns, a byte 991, with the Workbench in front). If the Toccata in the core did so too, longs would take about 2.5 %.
