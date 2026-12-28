@@ -11,7 +11,7 @@ enum { GROWPOINTS = 5000,                       /* of one mesh */
 
 typedef struct { f32 m[9], col[7], grow[4], px, py; int bits; } State;  /* a shape at one moment */
 typedef struct {
-	f32 m[9], corner[12];                   /* from a mesh point to the picture, PIX a pixel, before the division; the corners of the mesh's box so */
+	f32 m[9];                               /* from a mesh point to the picture, PIX a pixel, before the division */
 	f32 x0, y0, x1, y1, near;               /* where the box is on the picture; its least w */
 	int cut;                                /* 1 << plane for those that go through it */
 } View;
@@ -20,7 +20,11 @@ typedef struct { f32 x, y, w, d[2]; } Corner;   /* before the division; d: growi
 int play_blur = 4;
 static f32 abs_(f32 x) { return __builtin_fabsf(x); }
 /* Leftovers of turns by 180 degrees and the like: 0 in effect, but their products become denormal, which a 68060 does not calculate with */
-#define TINY 1e-15f
+#define TINY 0x26901d7d                         /* 1e-15 */
+/* A float looked at as a whole number: a comparison takes 1 clock then, not 11 */
+typedef u32 __attribute__((may_alias)) Bits;
+#define BITS(f) (*(const Bits *)&(f))
+#define SIZE(f) (BITS(f) & 0x7fffffff)          /* without its sign: in the same order as the numbers */
 static const u8 *file;
 #define AT(type, offset) ((const type *)(file + (offset)))
 static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int points, rows, copies; } drawn[MAXSHAPE];     /* the shapes at t; mesh 0: not to be blurred */
@@ -167,78 +171,87 @@ INLINE void reach(View *v, f32 x, f32 y, f32 w)
 	if (y > v->y1) v->y1 = y;
 	if (w < v->near) v->near = w;
 }
+INLINE void corner(Corner *c, const f32 *m, f32 x, f32 y) { c->x = m[0] * x + m[1] * y + m[2]; c->y = m[3] * x + m[4] * y + m[5]; c->w = m[6] * x + m[7] * y + m[8]; }
+INLINE void span(f32 *from, f32 *to, const f32 *m, f32 x0, f32 y0, f32 x1, f32 y1)
+{
+	const f32 a = m[0] * x0, b = m[0] * x1, c = m[1] * y0, d = m[1] * y1;
+	const int back = BITS(m[0]) >> 31, up = BITS(m[1]) >> 31;
+	*from = (back ? b : a) + (up ? d : c) + m[2]; *to = (back ? a : b) + (up ? c : d) + m[2];
+}
 /* 0: not on the picture. down: to be added to y */
 static int view(View *v, const State *s, const DatMesh *me, int down)
 {
 	const f32 g = FF(me->scale), k = draw_w * (PIX / 640.f), x = FF(me->ox) - s->px, y = FF(me->oy) - s->py;
-	f32 *const m = v->m, *const c = v->corner;
-	int i, flat;
-	for (i = 0; i < 9; i++) m[i] = s->m[i] * (i < 6 ? k : 1);
-	for (i = 0; i < 9; i += 3) { m[i + 2] += m[i] * x + m[i + 1] * y; m[i] *= g; m[i + 1] *= g; }
-	for (i = 0; i < 9; i++) if (abs_(m[i]) < TINY) m[i] = 0;
-	flat = !m[6] && !m[7] && m[8] == 1;                                             /* nothing to divide by */
-	v->x0 = v->y0 = v->near = 1e30f; v->x1 = v->y1 = -1e30f; v->cut = 0;
-	for (i = 0; i < 3; i++) { m[i] += .5f * m[6 + i]; m[3 + i] += (down + .5f) * m[6 + i]; }        /* .5: they are cut off, not rounded */
-	for (i = 0; i < 12; i += 3) {                                                   /* the corners of the box, one after the other */
-		const f32 bx = F16(me->box[i == 3 || i == 6 ? 2 : 0]), by = F16(me->box[i > 3 ? 3 : 1]);
-		c[i] = m[0] * bx + m[1] * by + m[2]; c[i + 1] = m[3] * bx + m[4] * by + m[5];
-		if (flat) { c[i + 2] = 1; reach(v, c[i], c[i + 1], 1); } else c[i + 2] = m[6] * bx + m[7] * by + m[8];
-	}
-	if (!flat) for (i = 0; i < 12; i += 3) {
-		const f32 *const p = c + i, *const q = c + (i == 9 ? 0 : i + 3);
-		if (p[2] > DAT_NEAR) reach(v, p[0], p[1], p[2]); else v->cut = 1 << P_NEAR;
-		if ((p[2] > DAT_NEAR) != (q[2] > DAT_NEAR)) {
-			const f32 f = (DAT_NEAR - p[2]) / (q[2] - p[2]);
-			reach(v, p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, DAT_NEAR);
+	const f32 bx0 = F16(me->box[0]), by0 = F16(me->box[1]), bx1 = F16(me->box[2]), by1 = F16(me->box[3]), wide = draw_w * PIX, high = draw_h * PIX, guard = GUARD, below = -GUARD;
+	const int flat = !(s->bits & D_TILT);
+	f32 *const m = v->m;
+	int i;
+	for (i = 0; i < 6; i++) m[i] = s->m[i] * k;
+	for (; i < 9; i++) m[i] = s->m[i];
+	for (i = 0; i < (flat ? 6 : 9); i += 3) { m[i + 2] += m[i] * x + m[i + 1] * y; m[i] *= g; m[i + 1] *= g; }
+	for (i = 0; i < 9; i++) if (SIZE(m[i]) < TINY) m[i] = 0;
+	v->cut = 0;
+	if (flat) {                                                                     /* nothing to divide by. .5: they are cut off, not rounded */
+		m[2] += .5f; m[5] += down + .5f;
+		span(&v->x0, &v->x1, m, bx0, by0, bx1, by1); span(&v->y0, &v->y1, m + 3, bx0, by0, bx1, by1);
+		v->near = 1;
+	} else {
+		Corner c[4];
+		v->x0 = v->y0 = v->near = 1e30f; v->x1 = v->y1 = -1e30f;
+		for (i = 0; i < 3; i++) { m[i] += .5f * m[6 + i]; m[3 + i] += (down + .5f) * m[6 + i]; }
+		for (i = 0; i < 4; i++) corner(c + i, m, i == 1 || i == 2 ? bx1 : bx0, i > 1 ? by1 : by0);      /* one after the other */
+		for (i = 0; i < 4; i++) {
+			const Corner *const p = c + i, *const q = c + (i + 1 & 3);
+			if (p->w > DAT_NEAR) reach(v, p->x, p->y, p->w); else v->cut = 1 << P_NEAR;
+			if ((p->w > DAT_NEAR) != (q->w > DAT_NEAR)) {
+				const f32 f = (DAT_NEAR - p->w) / (q->w - p->w);
+				reach(v, p->x + (q->x - p->x) * f, p->y + (q->y - p->y) * f, DAT_NEAR);
+			}
 		}
+		if (v->near > 1e9f) return 0;                   /* w goes up to 1e30: a point, and w * w is infinite */
 	}
-	if (v->x1 < 0 || v->y1 < 0 || v->x0 >= draw_w * PIX || v->y0 >= draw_h * PIX || v->near > 1e9f) return 0;      /* w goes up to 1e30: a point, and w * w is infinite */
-	v->cut |= (v->x0 < -GUARD) << P_LEFT | (v->x1 > GUARD) << P_RIGHT | (v->y0 < -GUARD) << P_TOP | (v->y1 > GUARD) << P_LOW;
+	if (BITS(v->x1) >> 31 || BITS(v->y1) >> 31 || (int)BITS(v->x0) >= (int)BITS(wide) || (int)BITS(v->y0) >= (int)BITS(high)) return 0;
+	v->cut |= (BITS(v->x0) > BITS(below)) << P_LEFT | ((int)BITS(v->x1) > (int)BITS(guard)) << P_RIGHT | (BITS(v->y0) > BITS(below)) << P_TOP | ((int)BITS(v->y1) > (int)BITS(guard)) << P_LOW;
 	return 1;
 }
 
-INLINE void corner(Corner *c, const f32 *m, f32 x, f32 y) { c->x = m[0] * x + m[1] * y + m[2]; c->y = m[3] * x + m[4] * y + m[5]; c->w = m[6] * x + m[7] * y + m[8]; }
-/* the loops of tools/bench/loops.c */
-static __attribute__((noinline)) void move_tilted(Pt *out, const s16 *p, int n, const f32 *m)
+/* The points of a ring moved, box made larger, and how much y goes up and down in all. For the Amiga src/lines.S has both */
+#ifdef __mc68000__
+int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box), move_tilted(Pt *out, const s16 *p, int n, const f32 *m, int *box);
+#else
+static int enlarge(int *box, const Pt *p, const Pt *last)
 {
-	COUNT(T_TILTED, n);
-	do {
-		const f32 x = F16(p[0]), y = F16(p[1]), w = 1 / (m[6] * x + m[7] * y + m[8]);
-		p += 2; out->x = (int)((m[0] * x + m[1] * y + m[2]) * w); out->y = (int)((m[3] * x + m[4] * y + m[5]) * w); out++;
-	} while (--n);
+	if (p->x < box[0]) box[0] = p->x;
+	if (p->x > box[1]) box[1] = p->x;
+	if (p->y < box[2]) box[2] = p->y;
+	if (p->y > box[3]) box[3] = p->y;
+	return p->y > last->y ? p->y - last->y : last->y - p->y;
 }
-/* the same as long as they are inside of all planes of a shape that is not growing; how many */
-static __attribute__((noinline)) int move_inside(Pt *out, const s16 *p, int n, const f32 *m)
+/* flat, in whole numbers; gives that sum */
+static int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box)
+{
+	int rows = 0, i;
+	for (i = 0; i < n; i++, p += 2) {
+		out[i].x = m[0] * F16(p[0]) + m[1] * F16(p[1]) + m[2] >> shift; out[i].y = m[3] * F16(p[0]) + m[4] * F16(p[1]) + m[5] >> shift;
+		rows += enlarge(box, out + i, out + (i ? i - 1 : 0));
+	}
+	return rows + enlarge(box, out, out + n - 1);
+}
+/* with a division, as long as they are inside of all planes; gives how many, and the sum in box[4] */
+static int move_tilted(Pt *out, const s16 *p, int n, const f32 *m, int *box)
 {
 	int i;
-	for (i = 0; i < n; i++, p += 2, out++) {
+	for (box[4] = i = 0; i < n; i++, p += 2) {
 		const f32 x = F16(p[0]), y = F16(p[1]), w = m[6] * x + m[7] * y + m[8];
 		f32 by;
 		if (!(w > DAT_NEAR)) break;
 		by = 1 / w;
-		out->x = (int)((m[0] * x + m[1] * y + m[2]) * by); out->y = (int)((m[3] * x + m[4] * y + m[5]) * by);
-		if ((u32)(out->x + GUARD - 1) > 2 * GUARD - 2 || (u32)(out->y + GUARD - 1) > 2 * GUARD - 2) break;
+		out[i].x = (int)((m[0] * x + m[1] * y + m[2]) * by); out[i].y = (int)((m[3] * x + m[4] * y + m[5]) * by);
+		if ((u32)(out[i].x + GUARD - 1) > 2 * GUARD - 2 || (u32)(out[i].y + GUARD - 1) > 2 * GUARD - 2) break;
+		box[4] += enlarge(box, out + i, out + (i ? i - 1 : 0));
 	}
+	if (i) box[4] += enlarge(box, out, out + i - 1);
 	return i;
-}
-/* a ring of a flat shape; makes its box larger, and gives the rows it crosses. src/lines.S has it for the Amiga: half of the time */
-#ifdef __mc68000__
-int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box);
-#else
-static int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box)
-{
-	int rows = 0, last = 0, i;
-	for (i = 0; i < n; i++, p += 2) {
-		const int x = m[0] * F16(p[0]) + m[1] * F16(p[1]) + m[2] >> shift, y = m[3] * F16(p[0]) + m[4] * F16(p[1]) + m[5] >> shift;
-		out[i].x = x; out[i].y = y;
-		if (x < box[0]) box[0] = x;
-		if (x > box[1]) box[1] = x;
-		if (y < box[2]) box[2] = y;
-		if (y > box[3]) box[3] = y;
-		if (i) rows += y > last ? y - last : last - y;
-		last = y;
-	}
-	return rows + (last > out->y ? last - out->y : out->y - last);
 }
 #endif
 /* In whole numbers if the mesh is flat and near enough: then no sum is above 1 << 30. Pieces of a split shape have the same grid of points
@@ -261,36 +274,29 @@ static int in_whole(int *whole, const DatMesh *me, const f32 *m)
 static void outline(const DatMesh *me, const DatLod *l, const View *v)
 {
 	const u16 *const ring = AT(u16, F32(l->ring));
-	const int n = F16(l->nring), points = F16(l->npoint);
+	const int n = F16(l->nring);
 	const s16 *p = (const s16 *)(ring + (n + 1 & ~1));
 	const f32 *const m = v->m;
-	Corner c = { 0 };
-	int i, k;
-	if (!v->cut) {
-		int whole[6], box[4] = { 1 << 30, -(1 << 30), 1 << 30, -(1 << 30) };
-		const int shift = in_whole(whole, me, m);
-		Pt *to = draw_room(points);
-		if (!to) return;
-		if (!shift) move_tilted(to, p, points, m);
-		for (i = 0; i < n; i++) {
-			const int some = F16(ring[i]);
-			if (shift) { draw_boxed(some, box, move_whole(to, p, some, whole, shift, box)); to += some; p += 2 * some; } else draw_ring(some);
-		}
-		return;
-	}
-	COUNT(T_TILTED, points);
+	int whole[6], box[5] = { 1 << 30, -(1 << 30), 1 << 30, -(1 << 30) }, i;
+	const int shift = v->cut ? 0 : in_whole(whole, me, m);
+	if (!shift) COUNT(T_TILTED, F16(l->npoint));
 	for (i = 0; i < n; i++) {
-		int in = 0;
-		for (k = F16(ring[i]); k; k--, p += 2) {
-			Pt *const to = in ? draw_room(cut_n + k) : 0;
-			const int more = to ? move_inside(to + cut_n, p, k, m) : 0;
-			if (more) {
-				cut_n += more; k -= more; p += 2 * more;
+		int k = F16(ring[i]), some;
+		Pt *to = draw_room(k);
+		Corner c = { 0 };
+		if (!to) return;
+		if (shift) { draw_boxed(k, box, move_whole(to, p, k, whole, shift, box)); p += 2 * k; continue; }
+		some = move_tilted(to, p, k, m, box);
+		if (some == k) { draw_boxed(k, box, box[4]); p += 2 * k; continue; }
+		for (;;) {                                      /* those inside of all planes, one after the other, and then through the planes until there are more */
+			if (some) {
+				if (!cut_n) { corner(&c, m, F16(p[0]), F16(p[1])); feed_in(v->cut, &c); cut_n = 0; }    /* the ring's first point */
+				cut_n += some; k -= some; p += 2 * some;
 				corner(&inner, m, F16(p[-2]), F16(p[-1])); inner_ = 1;
-				if (!k) break;
 			}
-			corner(&c, m, F16(p[0]), F16(p[1]));
-			in = feed_in(v->cut, &c);
+			for (some = 0; k && !some; k--, p += 2) { corner(&c, m, F16(p[0]), F16(p[1])); some = feed_in(v->cut, &c); }
+			if (!k || !(to = draw_room(cut_n + k))) break;
+			some = move_tilted(to + cut_n, p, k, m, box);
 		}
 		feed_end(v->cut);
 	}
@@ -426,7 +432,6 @@ static void colour(f32 *c, const DatMesh *me, const State *s)
 static u32 to_565(const f32 *c) { return (int)(c[0] * 31 + .5f) << 11 | (int)(c[1] * 63 + .5f) << 5 | (int)(c[2] * 31 + .5f); }
 
 /* a ramp, limited to 0..1, at a mesh point */
-typedef u32 __attribute__((may_alias)) Bits;
 static f32 slope(const f32 *p)          /* one of them is denormal in the file: looked at as a whole number */
 {
 	union { u32 u; f32 f; } v;
@@ -554,9 +559,13 @@ static int copies(const DatMesh *me)
 	f32 far_ = 0;
 	int k;
 	view(&v, then, me, 0); view(&w, then + 3, me, 0);
-	for (k = 0; k < 12; k += 3) {
-		const f32 a = 1 / (v.corner[k + 2] > DAT_NEAR ? v.corner[k + 2] : DAT_NEAR), b = 1 / (w.corner[k + 2] > DAT_NEAR ? w.corner[k + 2] : DAT_NEAR);
-		const f32 x = abs_(v.corner[k] * a - w.corner[k] * b), y = abs_(v.corner[k + 1] * a - w.corner[k + 1] * b);
+	for (k = 0; k < 4; k++) {
+		const f32 bx = F16(me->box[k & 1 ? 2 : 0]), by = F16(me->box[k & 2 ? 3 : 1]);
+		Corner c, d;
+		f32 a, b, x, y;
+		corner(&c, v.m, bx, by); corner(&d, w.m, bx, by);
+		a = 1 / (c.w > DAT_NEAR ? c.w : DAT_NEAR); b = 1 / (d.w > DAT_NEAR ? d.w : DAT_NEAR);
+		x = abs_(c.x * a - d.x * b); y = abs_(c.y * a - d.y * b);
 		if (x > far_) far_ = x;
 		if (y > far_) far_ = y;
 	}

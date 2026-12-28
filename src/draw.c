@@ -536,14 +536,13 @@ static void ring_edges(const Pt *p, int n, int ls, int hard)
 
 /* Pieces of a split shape have gaps of up to a tenth of a pixel between them, in the model already. So an opaque one is an eighth of a pixel
    wider on both sides. Which side an edge is on: by the way the shape turns */
-static int hard_edges(const Shape *s)
+static int hard_edges(const Shape *s, const Pt *p, int n)
 {
-	const Pt *const p = point + s->point;
-	const int n = ring[s->ring];
+	const int x0 = 2 * s->x0;
+	int px = p[n - 1].x, py = p[n - 1].y;
 	float area = 0;
-	int i, k;
 	if (s->mode != OPAQUE) return 0x8000;
-	for (i = 0, k = n - 1; i < n; k = i++) area += (float)p[k].x * p[i].y - (float)p[i].x * p[k].y;
+	for (; n; n--, p++) { const int x = p->x, y = p->y; area += (float)(px + x - x0) * (y - py); px = x; py = y; }
 	return area > 0 ? 0xa000 : 0x6000;
 }
 static void set_up(int most)            /* where the shapes are; most: 1 << most sample lines a row */
@@ -565,7 +564,7 @@ static void set_up(int most)            /* where the shapes are; most: 1 << most
 		s->row = y0; s->end = y1;
 		if (s->flags & D_CLEAR) continue;
 		s->r.x = x0 >> 2; s->r.end = (x1 >> 2) + 1;
-		s->less = s->copies >> 1; s->hard = s->flags & D_HARD ? hard_edges(s) : 0; s->ls = s->hard ? 0 : most - s->less;
+		s->less = s->copies >> 1; s->hard = s->flags & D_HARD; s->ls = s->hard ? 0 : most - s->less;
 		if (!s->how) s->how = resolve_for(0, s->mode);
 		COUNT(T_SHAPE, 1);
 	}
@@ -578,6 +577,7 @@ static void make_edges(Shape *s)
 	for (s->edges = i = 0; i < s->nring; i++) s->edges += ring[s->ring + i];
 	if (nedge + s->edges >= MAXEDGE) { draw_lost++; s->edges = 0; return; }
 	nedge += s->edges;
+	if (s->hard) s->hard = hard_edges(s, p, ring[s->ring]);
 	for (i = 0; i < s->nring; i++) {
 		const int n = ring[s->ring + i];
 		ring_edges(p, n, s->ls, s->hard);

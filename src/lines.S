@@ -691,8 +691,58 @@
 	rings	ring_4,2
 	rings	ring_hard,0,1
 
-	/* move_whole() of src/play.c. int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box): the points of a ring times m,
-	   the box made larger, and how much y goes up and down in all. a2 to a5 the box, d5 shift, d6 the last y, d7 the sum */
+	/* move_whole() and move_tilted() of src/play.c: the points of a ring times m, the box made larger, and how much y goes up and down in all.
+	   int move_whole(Pt *out, const s16 *p, int n, const int *m, int shift, int *box): all of them, gives that sum.
+	   int move_tilted(Pt *out, const s16 *p, int n, const f32 *m, int *box): only up to the first that is not inside of all planes, gives how many,
+	   and the sum in box[4]. a2 to a5 the box, d6 the last y, d7 the sum */
+	.equ	GUARD,128000
+	.macro	enlarge	x,y,bad
+	cmp.l	%a2,\x
+	blt	3f
+4:	cmp.l	%a3,\x
+	bgt	5f
+6:	cmp.l	%a4,\y
+	blt	7f
+8:	cmp.l	%a5,\y
+	bgt	9f
+1:	sub.l	\y,%d6
+	bpl	2f
+	neg.l	%d6
+2:	add.l	%d6,%d7
+	move.l	\y,%d6
+	.subsection 1
+3:	limit	ble,-GUARD,\x,\bad
+	move.l	\x,%a2
+	bra	4b
+5:	limit	bge,GUARD,\x,\bad
+	move.l	\x,%a3
+	bra	6b
+7:	limit	ble,-GUARD,\y,\bad
+	move.l	\y,%a4
+	bra	8b
+9:	limit	bge,GUARD,\y,\bad
+	move.l	\y,%a5
+	bra	1b
+	.subsection 0
+	.endm
+	.macro	limit	if,at,v,bad
+	.ifnb	\bad
+	cmp.l	#\at,\v
+	\if	\bad
+	.endif
+	.endm
+	/* the sum began at 0 instead of the last point; a0: the first one */
+	.macro	close
+	move.l	4(%a0),%d1
+	sub.l	%d1,%d6
+	bpl	1f
+	neg.l	%d6
+1:	add.l	%d6,%d7
+	tst.l	%d1
+	bpl	1f
+	neg.l	%d1
+1:	sub.l	%d1,%d7
+	.endm
 	.globl	move_whole
 	.balignw 16,0x4e71
 move_whole:
@@ -708,7 +758,8 @@ move_whole:
 	movem.l	(%a2),%a2-%a5
 	moveq	#0,%d6
 	moveq	#0,%d7
-1:	move.w	(%a1)+,%d0
+.Lwhole:
+	move.w	(%a1)+,%d0
 	move.w	(%a1)+,%d1
 	ext.l	%d0
 	ext.l	%d1
@@ -725,43 +776,87 @@ move_whole:
 	asr.l	%d5,%d2
 	asr.l	%d5,%d0
 	move.l	%d2,(%a0)+
-	cmp.l	%a2,%d2
-	blt	3f
-4:	cmp.l	%a3,%d2
-	bgt	5f
-6:	move.l	%d0,(%a0)+
-	cmp.l	%a4,%d0
-	blt	7f
-8:	cmp.l	%a5,%d0
-	bgt	9f
-2:	sub.l	%d0,%d6
-	bpl	10f
-	neg.l	%d6
-10:	add.l	%d6,%d7
-	move.l	%d0,%d6
+	move.l	%d0,(%a0)+
+	enlarge	%d2,%d0
 	cmp.l	(%sp),%a0
-	bne	1b
+	bne	.Lwhole
 	addq.l	#4,%sp
 	move.l	48(%sp),%a0
-	move.l	4(%a0),%d1                      /* it began at 0 instead of the last point */
+	close
 	move.l	68(%sp),%a0
-	movem.l	%a2-%a5,(%a0)
 	move.l	%d7,%d0
-	sub.l	%d1,%d6
-	bpl	1f
-	neg.l	%d6
-1:	add.l	%d6,%d0
-	tst.l	%d1
-	bpl	1f
-	neg.l	%d1
-1:	sub.l	%d1,%d0
+	movem.l	%a2-%a5,(%a0)
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
-3:	move.l	%d2,%a2
-	bra	4b
-5:	move.l	%d2,%a3
-	bra	6b
-7:	move.l	%d0,%a4
-	bra	8b
-9:	move.l	%d0,%a5
-	bra	2b
+
+	/* half of a point: fp4 and fp0 x and y before the division, fp6 1 / w, d3 w, that is under way while whole numbers are done for the last one */
+	.macro	begin_
+	fmove.w	(%a1)+,%fp0
+	fmove.w	(%a1)+,%fp1
+	fsmove.s 24(%a6),%fp2
+	fsmove.s 28(%a6),%fp3
+	fsmove.s (%a6),%fp4
+	fsmove.s 4(%a6),%fp5
+	fsmul.x	%fp0,%fp2
+	fsmul.x	%fp1,%fp3
+	fsmul.x	%fp0,%fp4
+	fsmul.x	%fp1,%fp5
+	fsmul.s	12(%a6),%fp0
+	fsmul.s	16(%a6),%fp1
+	fsadd.x	%fp3,%fp2
+	fsadd.x	%fp5,%fp4
+	fsadd.x	%fp1,%fp0
+	fsmove.s #1,%fp6
+	fsadd.s	32(%a6),%fp2
+	fsadd.s	8(%a6),%fp4
+	fsadd.s	20(%a6),%fp0
+	fsdiv.x	%fp2,%fp6
+	fmove.s	%fp2,%d3
+	.endm
+	.globl	move_tilted
+	.balignw 16,0x4e71
+move_tilted:
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	fmovem.x %fp2-%fp6,-(%sp)               /* 60 */
+	move.l	108(%sp),%a0
+	move.l	112(%sp),%a1
+	move.l	116(%sp),%d0
+	move.l	120(%sp),%a6
+	move.l	124(%sp),%a2
+	lea	(%a0,%d0.l*8),%a3
+	move.l	%a3,-(%sp)
+	movem.l	(%a2),%a2-%a5
+	moveq	#0,%d6
+	moveq	#0,%d7
+	begin_
+	bra	2f
+.Ltilted:
+	begin_
+	enlarge	%d2,%d0,.Lout
+2:	cmp.l	#0x3e800000,%d3                 /* DAT_NEAR */
+	ble	.Lnear
+	fsmul.x	%fp6,%fp4
+	fsmul.x	%fp6,%fp0
+	fintrz.x %fp4,%fp4
+	fintrz.x %fp0,%fp0
+	fmove.l	%fp4,%d2
+	fmove.l	%fp0,%d0
+	move.l	%d2,(%a0)+
+	move.l	%d0,(%a0)+
+	cmp.l	(%sp),%a0
+	bne	.Ltilted
+	enlarge	%d2,%d0,.Lout
+	bra	.Lnear
+.Lout:	subq.l	#8,%a0
+.Lnear:	addq.l	#4,%sp
+	move.l	%a0,%d0
+	move.l	108(%sp),%a0
+	sub.l	%a0,%d0
+	close
+	move.l	124(%sp),%a0
+	lsr.l	#3,%d0
+	move.l	%d7,16(%a0)
+	movem.l	%a2-%a5,(%a0)
+	fmovem.x (%sp)+,%fp2-%fp6
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts

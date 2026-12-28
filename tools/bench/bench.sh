@@ -10,10 +10,10 @@ T=$(ls -d ~/.vscode/extensions/bartmanabyss.amiga-debug-*/bin/linux/opt/bin | ta
 part=${1:-7}; shift || true
 sim=$(cat build/sim.path) b=build/bench dat=${DAT:-$HOME/.cache/masagin/masagin.dat}
 mkdir -p $b; export TMPDIR=$PWD/$b; d=$(mktemp -d); trap 'rm -r "$d"' EXIT
-gcc -O2 -DHOST -ffast-math -fsingle-precision-constant "-DPART=$part" "$@" -Wall -Wextra -Wno-parentheses -Wno-unused-function -Isrc tools/bench/main.c src/play.c -lm -o "$d/host"
+gcc -O2 -DHOST -fno-math-errno -ffinite-math-only -fno-signed-zeros -fno-trapping-math -fsingle-precision-constant "-DPART=$part" "$@" -Wall -Wextra -Wno-parentheses -Wno-unused-function -Isrc tools/bench/main.c src/play.c -lm -o "$d/host"
 "$d/host" "$dat" > "$d/names"
 # as the Makefile does it for the program
-${T}gcc -m68060 -mhard-float -malign-int -mno-strict-align -Ofast -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns -fsingle-precision-constant -w \
+${T}gcc -m68060 -mhard-float -malign-int -mno-strict-align -O3 -fno-math-errno -ffinite-math-only -fno-signed-zeros -fno-trapping-math -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns -fsingle-precision-constant -w \
   -g -flto -flto-partition=one -fwhole-program "-DPART=$part" "-DDATSIZE=$(stat -c %s "$dat")" "$@" -Isrc -Wl,--defsym=OFF=${OFF:-0},-T,tools/bench/ld.x \
   tools/bench/main.c src/play.c src/ammx.S src/lines.S -o "$d/elf" 2>&1 | { grep -v RWX || true; }
 python3 tools/bench/elf2bin.py "$d/elf" "$d/bin"
