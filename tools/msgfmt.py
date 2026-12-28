@@ -1,6 +1,6 @@
-# Readers for the PC release: masagin.pak, .msg.o scripts, .bsm models.  Throwaway planning tool.
-import struct, sys
-PAK = '/home/paul/.cache/masagin/pc/masagin.pak'
+# Readers for the PC release: masagin.pak, .msg.o scripts, .bsm models.
+import os, struct
+PAK = os.path.expanduser('~/.cache/masagin/pc/masagin.pak')
 
 def hashname(n):
     h = 5381
@@ -85,12 +85,3 @@ def read_bsm(d):
         b['groups'].append(dict(id=gid, meshes=ms, shapes=ss))
     assert r.p == len(d), (r.p, len(d))
     return b
-
-if __name__ == '__main__':
-    p = Pak()
-    for nm in ('loader.msg.o', 'demo.msg.o'):
-        m = read_msgo(p.get(nm))
-        def cnt(e): return 1 + sum(cnt(c) for c in e['children'])
-        print(nm, 'song', repr(m['song']), 'bpm', m['bpm'], 'bg', m['bg'], 'faders', len(m['faders']),
-              'verbs', len(m['verbs']), 'models', len(m['models']), 'entities', cnt(m['root']))
-        print(m['models'])

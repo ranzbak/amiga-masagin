@@ -55,4 +55,14 @@ test-sound: build/adpcm.so build/adpcm68k.o build/masagin.snd build/masagin.pcm
 	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 nice -n 19 python3 -I tools/cmpaudio.py build/masagin.snd build/masagin.pcm build/adpcm.so
 paula: build/adpcm.so build/masagin.snd build/masagin.pcm
 	OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 nice -n 19 python3 -I tools/paula.py build/masagin.snd build/masagin.pcm build/adpcm.so
-.PHONY: all dist test-machine test-sound paula
+
+# The reference pictures on the PC; see tools/README.md
+PY = nice -n 19 python3 -I
+T ?= 100
+build/rast: tools/rast.c | build
+	gcc -O2 $(WARN) -o $@ $< -lm
+ref: build/rast                 # make ref T=370
+	$(PY) tools/dump.py $(T) build/ref.ppm
+cmpvideo: build/rast            # about 10 minutes
+	$(PY) tools/cmpvideo.py
+.PHONY: all dist test-machine test-sound paula ref cmpvideo
