@@ -71,6 +71,9 @@ int main(int n, char **argv)
 	const char *what;
 	FILE *f;
 	void *dat;
+#if defined __SANITIZE_ADDRESS__ && defined __SSE__
+	__builtin_ia32_ldmxcsr(0x1800);         /* stop at denormal numbers, infinities and NaNs: a 68060 traps on the first */
+#endif
 	for (argv++; *argv && **argv == '-'; argv++) switch (argv[0][1]) {
 	case 'b': play_blur = atoi(*++argv); break;
 	case 'f': draw_fine = 1; break;

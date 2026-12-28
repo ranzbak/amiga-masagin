@@ -19,6 +19,8 @@ typedef struct { f32 x, y, w, d[2]; } Corner;   /* before the division; d: growi
 
 int play_blur = 4;
 static f32 abs_(f32 x) { return __builtin_fabsf(x); }
+/* Leftovers of turns by 180 degrees and the like: 0 in effect, but their products become denormal, which a 68060 does not calculate with */
+#define TINY 1e-15f
 static const u8 *file;
 #define AT(type, offset) ((const type *)(file + (offset)))
 static struct { const DatRec *rec; const DatMesh *mesh; const DatLod *lod; int points, rows, copies; } drawn[MAXSHAPE];     /* the shapes at t; mesh 0: not to be blurred */
@@ -53,7 +55,7 @@ static void unpack(State *s, const DatRec *r)
 	s->m[6] = s->m[7] = 0; s->m[8] = 1;
 	if (r->bits & D_TILT) for (i = 6; i < 9; i++) s->m[i] = FF(*p++);
 	for (i = 0; i < 7; i++) s->col[i] = r->bits & D_COL ? FF(*p++) : i < 4;
-	if (r->bits & D_GROW) for (i = 0; i < 4; i++) s->grow[i] = FF(*p++);
+	for (i = 0; i < 4; i++) s->grow[i] = r->bits & D_GROW ? FF(*p++) : 0;       /* state_at() reads it in any case, and a 68060 traps on a denormal number */
 }
 /* the shape t seconds into the music, from a, a record of it before that */
 static void state_at(State *s, const DatRec *a, f32 t)
@@ -151,6 +153,7 @@ static int view(View *v, const State *s, const DatMesh *me, int down)
 	int i;
 	for (i = 0; i < 9; i++) m[i] = s->m[i] * (i < 6 ? k : 1);
 	for (i = 0; i < 9; i += 3) { m[i + 2] += m[i] * x + m[i + 1] * y; m[i] *= g; m[i + 1] *= g; }
+	for (i = 0; i < 9; i++) if (abs_(m[i]) < TINY) m[i] = 0;
 	for (i = 0; i < 3; i++) { m[i] += .5f * m[6 + i]; m[3 + i] += (down + .5f) * m[6 + i]; }        /* .5: they are cut off, not rounded */
 	for (i = 0; i < 12; i += 3) {                                                   /* the corners of the box, one after the other */
 		const f32 bx = F16(me->box[i == 3 || i == 6 ? 2 : 0]), by = F16(me->box[i > 3 ? 3 : 1]);
@@ -165,7 +168,7 @@ static int view(View *v, const State *s, const DatMesh *me, int down)
 			reach(v, p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, DAT_NEAR);
 		}
 	}
-	if (v->x1 < 0 || v->y1 < 0 || v->x0 >= draw_w * PIX || v->y0 >= draw_h * PIX) return 0;
+	if (v->x1 < 0 || v->y1 < 0 || v->x0 >= draw_w * PIX || v->y0 >= draw_h * PIX || v->near > 1e9f) return 0;      /* w goes up to 1e30: a point, and w * w is infinite */
 	v->cut |= (v->x0 < -GUARD) << P_LEFT | (v->x1 > GUARD) << P_RIGHT | (v->y0 < -GUARD) << P_TOP | (v->y1 > GUARD) << P_LOW;
 	return 1;
 }
@@ -355,7 +358,15 @@ static void colour(f32 *c, const DatMesh *me, const State *s)
 static u32 to_565(const f32 *c) { return (int)(c[0] * 31 + .5f) << 11 | (int)(c[1] * 63 + .5f) << 5 | (int)(c[2] * 31 + .5f); }
 
 /* a ramp, limited to 0..1, at a mesh point */
-static void ramp_at(f32 *c, const DatRamp *r, f32 x, f32 y) { int i; for (i = 0; i < 4; i++) c[i] = FF(r->c[i]) + FF(r->dx[i]) * x + FF(r->dy[i]) * y; }
+typedef u32 __attribute__((may_alias)) Bits;
+static f32 slope(const f32 *p)          /* one of them is denormal in the file: looked at as a whole number */
+{
+	union { u32 u; f32 f; } v;
+	v.u = F32(*(const Bits *)p);
+	if ((v.u >> 23 & 255) < 127 - 50) v.u = 0;
+	return v.f;
+}
+static void ramp_at(f32 *c, const DatRamp *r, f32 x, f32 y) { int i; for (i = 0; i < 4; i++) c[i] = FF(r->c[i]) + slope(&r->dx[i]) * x + slope(&r->dy[i]) * y; }
 /* the same along the picture: at its corner, and what a pixel right and a pixel down add. Tilted that is no plane: the one through three corners of what shows */
 static void ramp_on(f32 *out, const DatRamp *r, const View *v, int fades)      /* fades: r, g and b times a */
 {
@@ -416,7 +427,7 @@ static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, con
 		for (i = 0; i < 4; i++) r[i] = limit(r[i], 0, 1);
 		if (v.x1 - v.x0 < PIX && v.y1 - v.y0 < PIX) for (i = 0; i < 4; i++) c[i] *= r[i];         /* a dot */
 		else {
-			const int fades = mode == ALPHA && flags & V_ALPHA && abs_(FF(ramp->dx[3])) * w + abs_(FF(ramp->dy[3])) * h > .05f;
+			const int fades = mode == ALPHA && flags & V_ALPHA && abs_(slope(&ramp->dx[3])) * w + abs_(slope(&ramp->dy[3])) * h > .05f;
 			if (!fades) c[3] *= r[3];
 			ramp_on(r, ramp, &v, fades);
 			if (fades) {            /* the alpha changes, too: what is there times 1 - a, and then the colour times a */
