@@ -14,3 +14,7 @@ The pictures stay within the limits of `make test`. At least 10 % fewer clocks o
 
 ## Notes
 - 2026-12-28: found with a private copy of the renderer that bills each shape. In work, one agent, worktree `../masagin-m24`, branch `points`.
+- 2026-12-28: done on branch `points`. Outlines have pieces of some 32 points (`DatPieces`): `pick()` in `src/play.c` leaves out those off the picture and gives each of a tilted shape its own level;
+  the levels in `tools/bake.py` are coarser. masagin.dat is 'MSG4'. By the costs, no blur, against 8c00b61: 5.47 to 4.86 M clocks a picture (11.3 % less), mysticdub 31.3, alienvisit 32.8; turbulences 0.04 % more.
+  On top of M06 8.6 %, both together 16.3. 2,676 points a picture instead of 4,815. Simulated: 77.75 s 41 % less, 80.25 s 42, 370.75 s 5. Tables in `docs/bench.md`. Not run on the board.
+- `tools/hide.c` draws everything where a picture may have blur, and since M24 more pictures are that cheap: M06 gives 5.8 % on top of M24, 8.2 before. Without blur in the program it could hide more.

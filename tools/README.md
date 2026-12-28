@@ -20,7 +20,7 @@ make ref T=100                                                      # build/ref.
 python3 -I tools/dump.py 100 build/big.ppm 1280 720 16              # any size; 16 = the original's motion blur
 make cmpvideo                                                       # the 48 standard times, about 10 minutes
 python3 -I tools/cmpvideo.py 100 370                                # any other times
-make build/masagin.dat                                              # the Amiga's data, about 25 minutes on 2 cores
+make build/masagin.dat                                              # the Amiga's data, about 25 minutes on 2 cores; if only tools/hide.c changed, 3
 make datcheck                                                       # its pictures against the reference, 96 times, 2 minutes
 python3 -I tools/datcheck.py build/masagin.dat 100 370              # any other times
 python3 -I tools/datview.py build/masagin.dat 100 build/dat.ppm     # one picture; start or end instead of 100 for a card
@@ -45,7 +45,8 @@ code --install-extension bartmanabyss.amiga-debug
 | `dump.py` | the state as triangles on the screen, and from there a picture |
 | `rast.c` | draws the triangles the way the original's graphics card did |
 | `cmpvideo.py` | the comparison with the video |
-| `bake.py` | bakes `build/masagin.dat`; the format is `src/data.h` |
+| `bake.py` | bakes `build/baked.dat`, which `hide.c` makes `build/masagin.dat` of; the format is `src/data.h` |
+| `hide.c` | writes into its keys what nobody sees, so that the player leaves it out |
 | `cards.py` | the text of the start and the end card |
 | `datview.py` | reads `masagin.dat` and nothing else, the way `src/data.h` says, and draws pictures from it |
 | `datcheck.py`, `datstat.py` | its pictures against the reference; its numbers for the player |
@@ -143,15 +144,16 @@ and all ten do. The other parents use the mean, 8.3 ms. For the leaves and thorn
 
 # masagin.dat (2026-12-28)
 
-How it is made and why is in `docs/plan.md` 4.1, how to read it in `src/data.h`. 13,598,064 bytes: outlines 2,949,060, meshes
-180,360, rows of growing shapes 125,352, gradients 58,128, entities 26,352, records 9,743,664, keys 515,116.
+How it is made and why is in `docs/plan.md` 4.1, how to read it in `src/data.h`. 13,876,680 bytes: outlines 2,912,480, meshes
+202,784, their pieces 292,832, rows of growing shapes 125,352, gradients 58,128, entities 26,352, records 9,743,620, keys 515,100. That is
+`build/baked.dat`; `tools/hide.c` makes more keys of it and writes into them what nobody sees: 14,431,044 bytes, keys 1,069,464.
 
 **Against the reference**, mean absolute difference of the 640x360 pictures without blur, 0 to 255; `make datcheck` fails at 1.0:
 
 | | median | worst |
 |---|---|---|
-| the 48 times of the comparison with the video, and 48 halfway between two records | 0.171 | 0.926 at 352.017 s |
-| 200 random times | 0.141 | 0.929 at 345.757 s |
+| the 48 times of the comparison with the video, and 48 halfway between two records | 0.172 | 0.910 at 430.769 s |
+| 200 random times, before the outlines got pieces | 0.141 | 0.929 at 345.757 s |
 
 The worst are scene 12's woven pattern, white rays on black and white lettering: many hard edges, each up to 1/8 pixel off.
 Looked at by eye: the worst ten, all 16 scenes, both cards. No difference to be seen without enlarging it.
@@ -160,25 +162,25 @@ Looked at by eye: the worst ten, all 16 scenes, both cards. No difference to be 
 
 | scene | entities | meshes | points | edges on the picture | their rows | rows left of it |
 |---|---|---|---|---|---|---|
-| 1 | 6/7/8 | 12/18/18 | 2751/4048/5231 | 2751/4032/4664 | 10248/12677/16073 | 0/0/8696 |
-| 2 | 30/80/94 | 31/303/318 | 4131/6208/8357 | 2128/4842/5600 | 6062/14122/16003 | 693/4772/10080 |
-| 3 | 3/8/12 | 6/11/75 | 21041/29105/36665 | 4590/7425/9474 | 15816/22668/30335 | 4620/10754/18124 |
-| 4 | 18/30/32 | 17/32/34 | 448/868/9204 | 147/282/4290 | 4084/7648/24868 | 2168/13202/26837 |
-| 5 | 4/4/5 | 24/72/105 | 6922/12209/12248 | 657/1678/2213 | 11554/26413/51182 | 3817/14460/22744 |
-| 6 | 5/6/6 | 9/18/27 | 3333/6363/7551 | 984/1249/1479 | 4246/6034/7269 | 1882/2790/8871 |
-| 7 | 49/64/68 | 113/158/168 | 8872/13702/19695 | 8100/12399/15956 | 4773/14208/19015 | 1466/7993/14434 |
-| 8 | 3/3/4 | 8/24/58 | 82/1367/4673 | 61/509/4670 | 1679/3026/7522 | 0/384/3956 |
-| 9 | 12/25/33 | 85/307/614 | 7665/10539/11322 | 3978/6400/7579 | 18473/35938/46988 | 1903/3101/4173 |
-| 10 | 9/25/38 | 9/25/39 | 1528/1910/2026 | 1237/1910/2026 | 108290/157616/158654 | 0/0/13134 |
-| 11 | 5/8/8 | 315/587/623 | 4100/7521/7702 | 3255/7401/7623 | 8535/13082/16953 | 1256/3517/6691 |
-| 12 | 7/14/16 | 57/88/169 | 7142/15535/16887 | 2304/6405/9296 | 14882/73156/83081 | 861/14004/23006 |
-| 13 | 16/16/18 | 361/529/626 | 6122/7318/10497 | 3335/4249/7115 | 38688/46485/63132 | 750/5691/13312 |
-| 14 | 5/9/11 | 28/66/111 | 13000/14572/15108 | 9311/12018/14164 | 4731/11370/15000 | 4058/6101/14235 |
-| 15 | 4/5/5 | 138/162/182 | 4046/5431/13369 | 3662/4832/5231 | 19093/49015/58345 | 803/2164/5619 |
-| 16 | 1/1/4 | 2/9/30 | 1038/1278/2729 | 1038/1278/2689 | 1358/2794/11300 | 0/0/360 |
-| all | 5/28/94 | 20/303/626 | 4105/13192/36665 | 2082/7172/15956 | 8350/45561/158654 | 924/6709/26837 |
+| 1 | 6/7/8 | 12/18/18 | 2701/3921/4828 | 2701/3909/4497 | 10256/12664/16073 | 0/0/8696 |
+| 2 | 30/80/94 | 31/303/318 | 3991/6040/8220 | 2092/4621/5417 | 6054/14110/15999 | 693/4767/10076 |
+| 3 | 3/8/12 | 6/11/75 | 20489/27925/36581 | 4256/6245/7363 | 15812/22670/30337 | 4620/10754/18124 |
+| 4 | 18/30/32 | 17/32/34 | 448/868/9195 | 147/282/4287 | 4084/7648/24864 | 2168/13202/26837 |
+| 5 | 4/4/5 | 24/72/105 | 6918/12189/12228 | 655/1676/2212 | 11556/26413/51182 | 3817/14460/22744 |
+| 6 | 5/6/6 | 9/18/27 | 3342/6353/7543 | 988/1242/1600 | 4246/6034/7269 | 1882/2790/8871 |
+| 7 | 49/64/68 | 113/158/168 | 8176/13045/16734 | 5730/12041/13045 | 4762/14215/18969 | 1466/7994/14433 |
+| 8 | 3/3/4 | 8/24/58 | 82/1367/4182 | 61/488/4179 | 1679/3024/7518 | 0/384/3956 |
+| 9 | 12/25/33 | 85/307/614 | 7110/10274/11034 | 3850/6352/7454 | 18472/35936/46986 | 1866/3097/4112 |
+| 10 | 9/25/38 | 9/25/39 | 1525/1849/1948 | 1286/1849/1948 | 108290/157619/158654 | 0/0/13134 |
+| 11 | 5/8/8 | 315/587/623 | 2803/4421/4635 | 2171/4338/4548 | 8521/13064/16951 | 1256/3517/6691 |
+| 12 | 7/14/16 | 57/88/169 | 7453/15540/15742 | 2071/6222/9315 | 14897/73273/83249 | 861/14024/23221 |
+| 13 | 16/16/18 | 361/529/626 | 5189/6693/10567 | 2996/3824/7019 | 38680/46487/63144 | 742/5685/13326 |
+| 14 | 5/9/11 | 28/66/111 | 6212/13287/14318 | 2517/5242/6221 | 4707/11382/15054 | 4058/6101/14235 |
+| 15 | 4/5/5 | 138/162/182 | 4107/5005/13248 | 3671/4534/5084 | 19085/49017/58347 | 803/2164/5610 |
+| 16 | 1/1/4 | 2/9/30 | 911/1174/2534 | 911/1174/2494 | 1358/2794/11304 | 0/0/360 |
+| all | 5/28/94 | 20/303/626 | 3683/11214/36581 | 1835/5182/13045 | 8325/45557/158654 | 920/6690/26837 |
 
-A key lists at most 94 shapes. "Edges" are those of the detail level in use that touch the picture, "rows" how many pixel rows
+A key lists at most 94 shapes. "Points" are those of whole outlines; the player leaves out those of pieces that are off the picture or far away. "Edges" are those of the detail level in use that touch the picture, "rows" how many pixel rows
 they cross; the rows left of the picture are extra. Partly grown shapes are counted by their outline.
 
 **Records per scene.** Alive, on the picture and kept (what is left without hidden shapes) are sums over 30 moments a second. A
@@ -192,7 +194,7 @@ jump is two records 0.26 ms apart, a flip a colour that changes at once.
 | 4 | 29528 | 16741 | 17284 | 894 | 31718 | 183 | 3151 |
 | 5 | 4430 | 3494 | 3492 | 249 | 4229 | 4 | 0 |
 | 6 | 4430 | 4395 | 4395 | 247 | 11956 | 3026 | 0 |
-| 7 | 46442 | 37014 | 34049 | 710 | 14894 | 106 | 2 |
+| 7 | 46442 | 37014 | 34048 | 710 | 14893 | 106 | 2 |
 | 8 | 2713 | 2100 | 2206 | 286 | 7708 | 391 | 0 |
 | 9 | 19662 | 13975 | 12660 | 300 | 4463 | 4 | 3 |
 | 10 | 10050 | 10050 | 9608 | 412 | 12170 | 1565 | 1 |
@@ -202,7 +204,7 @@ jump is two records 0.26 ms apart, a flip a colour that changes at once.
 | 14 | 5288 | 4609 | 4701 | 239 | 3087 | 10 | 171 |
 | 15 | 3833 | 3833 | 3821 | 291 | 12551 | 1476 | 6 |
 | 16 | 1814 | 1814 | 928 | 242 | 213 | 0 | 1 |
-| all | 247842 | 171400 | 161480 | 5877 | 163493 | 7898 | 3847 |
+| all | 247842 | 171400 | 161479 | 5877 | 163492 | 7898 | 3847 |
 
 **Limits**: points lie on a 16-bit grid per mesh. In a few very fast zooms (60.5, 118 and 316 s) a grid step is 4 to 6 pixels
 for a moment, so that a corner can be up to about 3 off. Something that begins and ends again within 1/60 s is missed.
@@ -214,8 +216,8 @@ for a moment, so that a corner can be up to about 3 off. Something that begins a
 | | median | 3.0 or above | worst |
 |---|---|---|---|
 | the 96 times, 4 sample lines a row in every picture | 0.84 | 2 | 9.41 at 273.232 s |
-| the 96 times as the demo shows them (rule 2: fewer lines in pictures with many edges) | 0.84 | 7 | 19.02 at 273.232 s |
-| 225 other times, 4 lines | 0.82 | 10 | 9.30 at 270.5 s |
+| the 96 times as the demo shows them (rule 2: fewer lines in pictures with many edges) | 0.84 | 8 | 19.02 at 273.232 s |
+| 225 other times, 4 lines, before the outlines got pieces | 0.82 | 10 | 9.30 at 270.5 s |
 
 - **266 to 280 s**, all differences above 4 with 4 lines: two fans of rays lie over each other almost exactly and both invert. The renderer
   blends shape by shape and cannot know that two shapes cover the same part of a pixel. With exact coverage of each shape it would

@@ -1,8 +1,9 @@
 /* The demo on the PC. host DAT FROM TO STEP: a picture each STEP seconds as PPM on stdout. host DAT times < TIMES: at these times.
    host DAT start, host DAT end: the cards. host DAT order: the same pictures whatever was drawn before them.
    host DAT pieces: the same with whole outlines and without what is off the picture; with -b 1, for points count for the blur.
+   host DAT same < TIMES: whether these are the same to the last bit without the shapes that nobody sees.
    host DAT count: what the demo asks of the renderer every 0.5 s, as CSV.
-   Before DAT: -b N most copies of a moving shape (4; 1: no blur), -f 4 sample lines a row always, -h 320 x 180, -a the same in the colours of AGA */
+   Before DAT: -b N most copies of a moving shape (4; 1: no blur), -f 4 sample lines a row always, -w the shapes nobody sees, too, -h 320 x 180, -a the same in the colours of AGA */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,6 +81,19 @@ static int pieces(void)
 	}
 	return bad != 0;
 }
+/* with what nobody sees and without it (tools/hide.c) */
+static int same(void)
+{
+	int n = 0, bad = 0; double t;
+	for (; scanf("%lf", &t) == 1; n++) {
+		static u16 all[MAXH][MAXW];
+		play_all = 1; show(t); memcpy(all, pixels, sizeof all);
+		play_all = 0; show(t);
+		if (memcmp(all, pixels, sizeof all)) { bad++; fprintf(stderr, "%.9g s: not the same\n", t); }
+	}
+	fprintf(stderr, "%d of %d pictures are not the same without what nobody sees\n", bad, n);
+	return bad || !n;
+}
 int main(int n, char **argv)
 {
 	static const char *const names[T_N] = { "shapes", "rings", "points", "edges", "lefts", "shapebands", "pieces", "crossings", "clamped", "rows", "blocks", "quiet", "busy",
@@ -94,6 +108,7 @@ int main(int n, char **argv)
 	for (argv++; *argv && **argv == '-'; argv++) switch (argv[0][1]) {
 	case 'b': play_blur = atoi(*++argv); break;
 	case 'f': draw_fine = 1; break;
+	case 'w': play_all = 1; break;
 	case 'a': aga = 1; aga_init();          /* and */ __attribute__((fallthrough));
 	case 'h': w = 320;
 	}
@@ -107,6 +122,7 @@ int main(int n, char **argv)
 	if (!strcmp(what, "start") || !strcmp(what, "end")) { play_card(*what == 'e', row); check(what, 0); ppm(); }
 	else if (!strcmp(what, "order")) return order();
 	else if (!strcmp(what, "pieces")) return pieces();
+	else if (!strcmp(what, "same")) return same();
 	else if (!strcmp(what, "times")) { float t; while (scanf("%f", &t) == 1) { show(t); ppm(); } }
 	else if (!strcmp(what, "count")) {
 		float t;

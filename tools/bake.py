@@ -226,7 +226,7 @@ def write(path, ents, finest, recs, keys, cards):
     for (e, t), (then, r) in sorted(recs.items(), reverse=True): at[e, t] = add('records', struct.pack('>fI', t / HZ, at.get((e, then), 0)) + r)
     def key(bg, rs): return add('keys', struct.pack('>3BxHxx%dI' % len(rs), *np.round(np.clip(bg, 0, 1) * 255).astype(int), len(rs), *[at[r] for r in rs]))
     index = add('keys', b''.join(struct.pack('>fI', t / HZ, key(*keys[t])) for t in sorted(keys))); cards = [key(*c) for c in cards]
-    out[:32] = struct.pack('>8I', 0x4d534733, len(out), len(keys), index, len(ents), table, *cards)
+    out[:32] = struct.pack('>8I', 0x4d534734, len(out), len(keys), index, len(ents), table, *cards)
     with open(path + '.tmp', 'wb') as f: f.write(out)
     _o.replace(path + '.tmp', path)
     return size
