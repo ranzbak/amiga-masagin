@@ -1,6 +1,6 @@
 # M15 The Toccata is fed with less work
 
-**Waits for: Paul, a board run with the second patch: `TocLib`, then `Masagin STATS FROM 80 TIME 10`.**
+**Waits for: Paul, a board run with the program that measures the sound better (`Masagin STATS FROM 80 TIME 10`), and whether the music sounds right. The first run with the second patch said 0.0 %, see `docs/board.md`.**
 
 ## Goal
 Through AHI it takes **11.9 % of the processor** (board, `docs/board.md`): about 300 clocks for each stereo sample. All times of a picture are 1.14 times as long for it. Without, 14.3 pictures a second would be about 16 (estimate).

@@ -659,6 +659,7 @@ static ULONG spin(void)                         /* ticks for a loop in registers
 	__asm__ volatile("1: subq.l #1,%0\n bne.s 1b" : "+d"(n) : : "cc");
 	return eclock() - t;
 }
+static ULONG spins(void) { const ULONG a = spin(), b = spin(), c = spin(), d = a < b ? a : b; return c < d ? c : d; }     /* what else runs only adds */
 static LONG line_ns(void *at, int write)        /* for the first long of each 64 bytes, of 512 KB: they are not in the cache */
 {
 	volatile ULONG *p = at;
@@ -675,7 +676,7 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 		{ TAG_P96(3), 640 }, { TAG_P96(4), 480 }, { TAG_P96(5), 16 },   /* width, height, depth */
 		{ TAG_P96(1), 1UL << 10 | 1UL << 4 }, { TAG_DONE, 0 } };        /* RGBFB_R5G6B5, or its PC order */
 	static ULONG grey[2 + 3 * 256];
-	ULONG id = INVALID_ID, t0, ft, begin, wiping = 0, drift[2] = { 0, 0 }, busy = 0;
+	ULONG id = INVALID_ID, t0, ft, begin, wiping = 0, drift[2] = { 0, 0 }, busy = 0, idle = 0;
 	static struct { ULONG n, all, draw, copy; } scene[16];          /* STATS: pictures, and ticks */
 	const int cards = !stats && !secs;
 	long drawn = 0, fn = 0, i;
@@ -741,7 +742,7 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 	b = 0;
 	if (cards) card(++b, 1);
 	if (!quit && !music_start()) return "AHI does not play.";
-	if (stats) { spin(); busy = spin(); }   /* the sound plays by the second one */
+	if (stats) { spin(); busy = spins(); }  /* the sound plays by the second one */
 	timed = stats;
 	drawing = showing = 0;
 	ft = begin = eclock();
@@ -767,6 +768,7 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 	sys_on();
 	viaahi = ahi != 0;
 	music_stop();
+	if (stats) idle = spins();              /* before the Shell has anything to print */
 	if (stats && drawn) {
 		LONG a[7];
 		#define TENTHS(at, n) (a[at] = (n), a[at + 1] = a[at] % 10, a[at] /= 10)
@@ -797,8 +799,8 @@ static __attribute__((noinline)) const char *run(int stats, long start, long sec
 		if (drift[1]) { a[0] = drift[1] - drift[0]; a[1] = begin; VPrintf((STRPTR)"  its timer against the E clock: %ld ticks off in %ld\n", a); }
 		a[0] = draw_lost;
 		VPrintf((STRPTR)"  shapes left out for want of room: %ld\n", a);
-		{ const ULONG idle = spin(); TENTHS(0, busy > idle ? (LONG)(1e3f * (busy - idle) / busy) : 0); }
-		VPrintf((STRPTR)"  the sound takes %ld.%ld %% of the processor\n", a);
+		TENTHS(0, busy > idle ? (LONG)(1e3f * (busy - idle) / busy) : 0); a[2] = busy; a[3] = idle;
+		VPrintf((STRPTR)"  the sound takes %ld.%ld %% of the processor (%ld ticks with it, %ld without)\n", a);
 		a[0] = (LONG)mem[0]; a[1] = (LONG)mem[1]; a[2] = (LONG)scene; a[3] = (LONG)a;     /* below 01000000 the board does not cache */
 		VPrintf((STRPTR)"  shapes at %08lx, drawing at %08lx, data at %08lx, stack at %08lx\n", a);
 		a[0] = line_ns(mem[0], 0); a[1] = line_ns(mem[1], 0); a[2] = line_ns(mem[1], 1);        /* nothing is drawn any more */

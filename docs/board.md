@@ -58,3 +58,9 @@ Both memory lines were taken with the OS on and no sound, so they differ in the 
 
 10.4 pictures a second / 73.6 / 22.1; mysticdub (80 to 88.6 s) 10.7 / 70.6 / 22.2, stallingangle (its first 1.5 s) 8.7 / 93.1 / 21.7. **The sound takes 11.9 % of the processor.**
 64 bytes not in the cache: 1249 and 1240 ns to read, 1972 to write. Plain writes 37.5 MB/s.
+
+## 80 to 90 s, program 8c19dc5 (118552 bytes, `masagin.dat` MSG2), second patch of toccata.library, else as before
+
+11.1 pictures a second / 68.7 / 20.9 (before 10.4 / 73.6 / 22.1); mysticdub 11.3 / 67.2 / 20.8, stallingangle (its first 1.5 s) 10.0 / 77.7 / 21.5. 64 bytes not in the cache: 1259 and 1241 ns to read, 1853 to write.
+Plain writes 37.5 MB/s. "The sound takes 0.0 %" is **not to be trusted**: the writes to the card alone need 5 % (`TocTest`), and the time without sound was taken while the Shell printed the results. The copy of the same
+pictures, 5 % shorter, fits a sound of about 7 % (estimate). The program after this one measures it before it prints, three times, and shows the ticks.
