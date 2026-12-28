@@ -565,7 +565,8 @@ static void ramp_on(f32 *out, const DatRamp *r, const View *v, int fades)      /
 
 static void points(const DatMesh *me, const DatLod *l, const State *s, const View *v, f32 part)
 {
-	if (!(s->bits & D_GROW)) outline(me, l, v); else if (s->grow[0] > 0) triangles(me, v, s->grow, part);
+	const f32 *const g = s->grow;                   /* 1 + 1 / g[3], or 1 where the end is blunt: from there on nothing is cut off */
+	if (!(s->bits & D_GROW) || (g[0] >= 1 && (!g[1] || (g[0] - 1) * g[3] >= 1))) outline(me, l, v); else if (g[0] > 0) triangles(me, v, g, part);
 }
 static void shape(int mode, int flags, const f32 *c, const f32 *plane, const DatRec *rec, const DatMesh *me, const DatLod *l, const State *s, const View *v)
 {
