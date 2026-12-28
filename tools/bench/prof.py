@@ -4,7 +4,7 @@
 import bisect, collections, subprocess, sys
 elf, T = sys.argv[1:3]
 sym = sorted((int(l.split()[0], 16), l.split()[-1]) for l in subprocess.run([T+'objdump', '-t', elf], capture_output=True, text=True).stdout.splitlines()
-             if ' .text' in l and (' F ' in l or l.split()[-1].startswith(('am_', 'edges_', 'ring_', 'move_'))))
+             if ' .text' in l and (' F ' in l or l.split()[-1].startswith(('am_', 'edges_', 'ring_', 'move_', 'view_'))))
 at, n, last, on, keep = collections.Counter(), collections.Counter(), 0, 0, None
 for l in sys.stdin:
     if l.startswith('STAMP'): on += 1; keep = (at.copy(), n.copy()); continue
@@ -33,4 +33,4 @@ for l in subprocess.run([T+'objdump', '-d', '--no-show-raw-insn', elf], capture_
 for pc, c in at.most_common(30): print(f'  {c/1e3:8.0f} k  {n[pc]:7d} x  {pc:6x} {sym[max(0, bisect.bisect(start, pc)-1)][1]:14s} {dis.get(pc, "(AMMX)")}')
 for f in sys.argv[3:]:                          # one function in its order: how often, and clocks each time
     for pc in sorted(at):
-        if sym[max(0, bisect.bisect(start, pc)-1)][1] == f: print(f'  {pc:6x} {n[pc]:7d} x {at[pc]/n[pc]:6.1f}  {dis.get(pc, "")}')
+        if sym[max(0, bisect.bisect(start, pc)-1)][1].split('.')[0] == f: print(f'  {pc:6x} {n[pc]:7d} x {at[pc]/n[pc]:6.1f}  {dis.get(pc, "")}')
