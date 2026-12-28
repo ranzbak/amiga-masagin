@@ -20,7 +20,7 @@ typedef struct { f32 x, y, w, d[2]; } Corner;   /* before the division; d: growi
 int play_blur = 4;
 static f32 abs_(f32 x) { return __builtin_fabsf(x); }
 /* Leftovers of turns by 180 degrees and the like: 0 in effect, but their products become denormal, which a 68060 does not calculate with */
-#define TINY 0x26901d7d                         /* 1e-15 */
+#define TINY 0x26800000                         /* 2^-50; view_tilted() knows it, too */
 #define SIZE(f) (BITS(f) & 0x7fffffff)
 static const u8 *file;
 #define AT(type, offset) ((const type *)(file + (offset)))
@@ -200,46 +200,53 @@ INLINE void span(f32 *from, f32 *to, const f32 *m, f32 x0, f32 y0, f32 x1, f32 y
 	const int back = BITS(m[0]) >> 31, up = BITS(m[1]) >> 31;
 	*from = (back ? b : a) + (up ? d : c) + m[2]; *to = (back ? a : b) + (up ? c : d) + m[2];
 }
-/* 0: not on the picture. down: to be added to y */
-static int view(View *v, const State *s, const DatMesh *me, int down)
+/* v->m, half: .5 and what is added to y, and where the box is then. Tilted src/lines.S has it, too, for a box in front of the eye: else it gives 0 */
+static __attribute__((noinline)) void box_at(View *v, const State *s, const DatMesh *me, f32 k, f32 half)
 {
-	const f32 g = FF(me->scale), k = draw_w * (PIX / 640.f), x = FF(me->ox) - s->px, y = FF(me->oy) - s->py;
-	const f32 bx0 = F16(me->box[0]), by0 = F16(me->box[1]), bx1 = F16(me->box[2]), by1 = F16(me->box[3]), wide = draw_w * PIX, high = draw_h * PIX, guard = GUARD, below = -GUARD, endless = 1e9f, least = DAT_NEAR;
+	const f32 g = FF(me->scale), x = FF(me->ox) - s->px, y = FF(me->oy) - s->py;
+	const f32 bx0 = F16(me->box[0]), by0 = F16(me->box[1]), bx1 = F16(me->box[2]), by1 = F16(me->box[3]);
 	const int flat = !(s->bits & D_TILT);
 	f32 *const m = v->m;
-	int i;
-	COUNT(T_VIEW, 1);
+	static Corner c[4];
+	int box[5], i;
 	for (i = 0; i < 6; i++) m[i] = s->m[i] * k;
 	for (; i < 9; i++) m[i] = s->m[i];
 	for (i = 0; i < (flat ? 6 : 9); i += 3) { m[i + 2] += m[i] * x + m[i + 1] * y; m[i] *= g; m[i + 1] *= g; }
 	for (i = 0; i < 9; i++) if (SIZE(m[i]) < TINY) m[i] = 0;
-	v->cut = 0;
 	if (flat) {                                                                     /* nothing to divide by. .5: they are cut off, not rounded */
-		m[2] += .5f; m[5] += down + .5f;
+		m[2] += .5f; m[5] += half;
 		span(&v->x0, &v->x1, m, bx0, by0, bx1, by1); span(&v->y0, &v->y1, m + 3, bx0, by0, bx1, by1);
 		v->near = 1;
-	} else {
-		static Corner c[4];
-		int box[5];
-		box[X0] = box[Y0] = box[NEAR_] = 0x7fffffff; box[X1] = box[Y1] = -box[X0];
-		for (i = 0; i < 3; i++) { m[i] += .5f * m[6 + i]; m[3 + i] += (down + .5f) * m[6 + i]; }
-		for (i = 0; i < 3; i++) {                       /* one after the other */
-			const f32 a = m[3 * i] * bx0, b = m[3 * i] * bx1, c_ = m[3 * i + 1] * by0, d = m[3 * i + 1] * by1, e = m[3 * i + 2];
-			(&c[0].x)[i] = a + c_ + e; (&c[1].x)[i] = b + c_ + e; (&c[2].x)[i] = b + d + e; (&c[3].x)[i] = a + d + e;
-		}
-		for (i = 0; i < 4; i++) {
-			const Corner *const p = c + i, *const q = c + (i + 1 & 3);
-			const int front = (int)BITS(p->w) > (int)BITS(least);
-			if (front) reach(box, p->x, p->y, p->w); else v->cut = 1 << P_NEAR;
-			if (front != ((int)BITS(q->w) > (int)BITS(least))) {
-				const f32 f = (DAT_NEAR - p->w) / (q->w - p->w);
-				reach(box, p->x + (q->x - p->x) * f, p->y + (q->y - p->y) * f, DAT_NEAR);
-			}
-		}
-		for (i = 0; i < 5; i++) ((any32 *)&v->x0)[i] = order(box[i]);
-		if (box[NEAR_] > (int)BITS(endless)) return 0;                   /* w goes up to 1e30: a point, and w * w is infinite */
+		return;
 	}
-	if (BITS(v->x1) >> 31 || BITS(v->y1) >> 31 || (int)BITS(v->x0) >= (int)BITS(wide) || (int)BITS(v->y0) >= (int)BITS(high)) return 0;
+	box[X0] = box[Y0] = box[NEAR_] = 0x7fffffff; box[X1] = box[Y1] = -box[X0];
+	for (i = 0; i < 3; i++) { m[i] += .5f * m[6 + i]; m[3 + i] += half * m[6 + i]; }
+	for (i = 0; i < 4; i++) corner(c + i, m, i == 1 || i == 2 ? bx1 : bx0, i > 1 ? by1 : by0);      /* one after the other */
+	for (i = 0; i < 4; i++) {
+		const Corner *const p = c + i, *const q = c + (i + 1 & 3);
+		if (p->w > DAT_NEAR) reach(box, p->x, p->y, p->w); else v->cut = 1 << P_NEAR;
+		if ((p->w > DAT_NEAR) != (q->w > DAT_NEAR)) {
+			const f32 f = (DAT_NEAR - p->w) / (q->w - p->w);
+			reach(box, p->x + (q->x - p->x) * f, p->y + (q->y - p->y) * f, DAT_NEAR);
+		}
+	}
+	for (i = 0; i < 5; i++) ((any32 *)&v->x0)[i] = order(box[i]);
+}
+#ifdef __mc68000__
+int view_tilted(View *v, const State *s, const DatMesh *me, f32 k, f32 half);
+#else
+#define view_tilted(...) 0
+#endif
+static f32 to_right, to_low, zoom;              /* the picture's size, PIX a pixel, and what makes that of 640 */
+/* 0: not on the picture. half: .5, and what is to be added to y */
+static int view(View *v, const State *s, const DatMesh *me, f32 half)
+{
+	const f32 guard = GUARD, below = -GUARD, endless = 1e9f;
+	COUNT(T_VIEW, 1);
+	v->cut = 0;
+	if (!(s->bits & D_TILT) || !view_tilted(v, s, me, zoom, half)) box_at(v, s, me, zoom, half);
+	if ((int)BITS(v->near) > (int)BITS(endless)) return 0;                          /* w goes up to 1e30: a point, and w * w is infinite */
+	if (BITS(v->x1) >> 31 || BITS(v->y1) >> 31 || (int)BITS(v->x0) >= (int)BITS(to_right) || (int)BITS(v->y0) >= (int)BITS(to_low)) return 0;
 	v->cut |= (BITS(v->x0) > BITS(below)) << P_LEFT | ((int)BITS(v->x1) > (int)BITS(guard)) << P_RIGHT | (BITS(v->y0) > BITS(below)) << P_TOP | ((int)BITS(v->y1) > (int)BITS(guard)) << P_LOW;
 	return 1;
 }
@@ -488,7 +495,7 @@ static void triangles(const DatMesh *me, const View *v, const f32 *grow, f32 par
 /* -------------------------------------------------------- 4 and 5: detail, colour */
 static const DatLod *level(const DatMesh *me, const View *v)
 {
-	const f32 *const m = v->m, x = draw_w * (PIX / 2), y = draw_h * (PIX / 2);
+	const f32 *const m = v->m, x = to_right * .5f, y = to_low * .5f;
 	const f32 a = m[0] - x * m[6], b = m[3] - y * m[6], c = m[1] - x * m[7], d = m[4] - y * m[7], p = a * a + b * b, q = c * c + d * d;
 	const f32 most = FINE * FINE * v->near * v->near / (p > q ? p : q);
 	int i = F16(me->nlod) - 1;
@@ -525,8 +532,8 @@ INLINE f32 ramp_at(const DatRamp *r, int i, f32 x, f32 y) { return FF(r->c[i]) +
 /* the same along the picture: at its corner, and what a pixel right and a pixel down add. Tilted that is no plane: the one through three corners of what shows */
 static void ramp_on(f32 *out, const DatRamp *r, const View *v, int fades)      /* fades: r, g and b times a */
 {
-	const f32 *const m = v->m, x0 = limit(v->x0, 0, draw_w * PIX), y0 = limit(v->y0, 0, draw_h * PIX);
-	const f32 x1 = limit(v->x1, x0 + PIX, draw_w * PIX + PIX), y1 = limit(v->y1, y0 + PIX, draw_h * PIX + PIX);
+	const f32 *const m = v->m, x0 = limit(v->x0, 0, to_right), y0 = limit(v->y0, 0, to_low);
+	const f32 x1 = limit(v->x1, x0 + PIX, to_right + PIX), y1 = limit(v->y1, y0 + PIX, to_low + PIX);
 	static f32 c[3][4];
 	int i, k;
 	if (!fades && !m[6] && !m[7]) {                                                 /* flat: the picture's corner, a pixel right and one down, on the mesh */
@@ -564,7 +571,7 @@ static void shape(int mode, int flags, const f32 *c, const f32 *plane, const Dat
 	if (s->bits & D_GROW && s->grow[2] < SOFT) {
 		static View w;
 		draw_again(i, 4);
-		for (k = 0; k < 4; k++) if (view(&w, s, me, draw_down(4, k))) points(me, l, s, &w, k * .25f - .375f);
+		for (k = 0; k < 4; k++) if (view(&w, s, me, draw_down(4, k) + .5f)) points(me, l, s, &w, k * .25f - .375f);
 	} else points(me, l, s, v, 0);
 	drawn[i].points = draw_npoint - before; drawn[i].rows = draw_rows - rows;
 	if (plane) draw_ramp(plane);
@@ -579,7 +586,7 @@ static void mesh(const DatRec *rec, int flags, int split, const DatMesh *me, con
 	static View v;
 	static f32 c[4], r[12], plane[9];
 	if (!(flags & V_COLOR) && (how & D_READ || !(how & D_WRITE))) return;   /* nothing comes of it */
-	if (!view(&v, s, me, 0)) return;
+	if (!view(&v, s, me, .5f)) return;
 	colour(c, me, s);
 	if (flags & V_ALPHA && c[3] <= 0) return;
 	if (!(flags & V_ALPHA) || mode >= INVERT) c[3] = 1;
@@ -609,7 +616,7 @@ static void picture(const DatKey *k, u32 back, f32 t)
 {
 	const int n = F16(k->nrec);
 	int i, j, split;
-	draw_begin(back); ndrawn = 0;
+	draw_begin(back); ndrawn = 0; to_right = draw_w * PIX; to_low = draw_h * PIX; zoom = draw_w * (PIX / 640.f);
 	for (i = 0; i < n; i++) {
 		const DatRec *const rec = AT(DatRec, F32(k->rec[i]));
 		const DatEnt *const e = AT(DatEnt, F32(AT(DatHead, 0)->ents)) + F16(rec->ent);
@@ -647,7 +654,7 @@ static int copies(const DatMesh *me)
 	static View v, w;
 	f32 far_ = 0;
 	int k;
-	view(&v, then, me, 0); view(&w, then + 3, me, 0);
+	view(&v, then, me, .5f); view(&w, then + 3, me, .5f);
 	for (k = 0; k < 4; k++) {
 		const f32 bx = F16(me->box[k & 1 ? 2 : 0]), by = F16(me->box[k & 2 ? 3 : 1]);
 		static Corner c, d;
@@ -680,7 +687,7 @@ static void blur(const DatKey *before, f32 t)
 		draw_again(i, all);
 		for (k = 0; k < all; k++) {
 			const State *const s = then + (all == 2 ? 4 : 0) + k;
-			if (view(&v, s, drawn[i].mesh, draw_down(all, k))) points(drawn[i].mesh, drawn[i].lod, s, &v, s->grow[2] < SOFT ? (k + .5f) / all - .5f : 0);
+			if (view(&v, s, drawn[i].mesh, draw_down(all, k) + .5f)) points(drawn[i].mesh, drawn[i].lod, s, &v, s->grow[2] < SOFT ? (k + .5f) / all - .5f : 0);
 		}
 	}
 }

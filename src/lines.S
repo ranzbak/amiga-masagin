@@ -876,3 +876,236 @@ move_tilted:
 	fmovem.x (%sp)+,%fp2-%fp7
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
+	/* view() of src/play.c for a tilted shape: v->m, and where the corners of its box are; 0 if one is not in front, all of it is C's then.
+	   int view_tilted(View *v, const State *s, const DatMesh *me, f32 k, f32 half): half: .5 and what is added to y.
+	   The sums are C's in C's order; a number is on its way for five clocks, and to memory for ten */
+	.equ	PX,80                           /* in a State */
+	.equ	OX,4                            /* in a DatMesh */
+	.equ	SCALE,12
+	.equ	BOX,16
+	.equ	X_,0                            /* on the stack: how far the shape's middle is from what it turns about; w and x, y of the corners */
+	.equ	Y_,4
+	.equ	W_,8
+	.equ	XY,24
+	.equ	LONG,56                         /* six numbers as they are in the registers: quick to put there, and the exponent says how small they are */
+	.equ	ARGS,LONG+72+72+24+4
+	.macro	small	n
+	move.w	LONG+12*\n(%sp),%d0
+	add.w	%d0,%d0
+	cmp.w	%d2,%d0
+	bcs	1f
+2:	.subsection 1
+1:	fmove.w	#0,%fp\n
+	bra	2b
+	.subsection 0
+	.endm
+	.macro	small_	at
+	move.l	\at(%a0),%d0
+	add.l	%d0,%d0
+	cmp.l	%d3,%d0
+	bcs	1f
+2:	.subsection 1
+1:	clr.l	\at(%a0)
+	bra	2b
+	.subsection 0
+	.endm
+	/* w of two corners, and what is 1 / w */
+	.macro	depth	at,x0,y0,x1,y1,a,b
+	fmove.w	BOX+\x0(%a2),%fp0
+	fmove.w	BOX+\y0(%a2),%fp1
+	fmove.w	BOX+\x1(%a2),%fp2
+	fmove.w	BOX+\y1(%a2),%fp3
+	fsmul.s	24(%a0),%fp0
+	fsmul.s	28(%a0),%fp1
+	fsmul.s	24(%a0),%fp2
+	fsmul.s	28(%a0),%fp3
+	fmove.w	#1,\a
+	fsadd.x	%fp1,%fp0
+	fmove.w	#1,\b
+	fsadd.x	%fp3,%fp2
+	fsadd.s	32(%a0),%fp0
+	fsadd.s	32(%a0),%fp2
+	fsdiv.x	%fp0,\a
+	fsdiv.x	%fp2,\b
+	fmove.s	%fp0,W_+\at(%sp)
+	fmove.s	%fp2,W_+4+\at(%sp)
+	.endm
+	.macro	place	at,x,y,by
+	fmove.w	BOX+\x(%a2),%fp0
+	fmove.w	BOX+\y(%a2),%fp1
+	fmove.x	%fp0,%fp2
+	fmove.x	%fp1,%fp3
+	fsmul.s	(%a0),%fp0
+	fsmul.s	4(%a0),%fp1
+	fsmul.s	12(%a0),%fp2
+	fsmul.s	16(%a0),%fp3
+	fsadd.x	%fp1,%fp0
+	fsadd.x	%fp3,%fp2
+	fsadd.s	8(%a0),%fp0
+	fsadd.s	20(%a0),%fp2
+	fsmul.x	\by,%fp0
+	fsmul.x	\by,%fp2
+	fmove.s	%fp0,XY+\at(%sp)
+	fmove.s	%fp2,XY+4+\at(%sp)
+	.endm
+	/* the bits of a float as a whole number in the same order, and back */
+	.macro	order	v,t
+	move.l	\v,\t
+	add.l	\t,\t
+	subx.l	\t,\t
+	lsr.l	#1,\t
+	eor.l	\t,\v
+	.endm
+	.macro	widen	at
+	movem.l	XY+\at(%sp),%d0-%d1
+	order	%d0,%d7
+	order	%d1,%d7
+	cmp.l	%d0,%d3
+	ble	1f
+	move.l	%d0,%d3
+1:	cmp.l	%d0,%d5
+	bge	1f
+	move.l	%d0,%d5
+1:	cmp.l	%d1,%d4
+	ble	1f
+	move.l	%d1,%d4
+1:	cmp.l	%d1,%d6
+	bge	1f
+	move.l	%d1,%d6
+1:
+	.endm
+	.globl	view_tilted
+	.balignw 16,0x4e71
+view_tilted:
+	movem.l	%d2-%d7,-(%sp)
+	fmovem.x %fp2-%fp7,-(%sp)
+	move.l	%a2,-(%sp)
+	lea	-LONG-72(%sp),%sp
+	movem.l	ARGS+4(%sp),%a0-%a2
+	fsmove.s OX(%a2),%fp6
+	fsmove.s OX+4(%a2),%fp7
+	fsmove.s SCALE(%a2),%fp5
+	fssub.s	PX(%a1),%fp6
+	fssub.s	PX+4(%a1),%fp7
+	fsmove.s 24(%a1),%fp0
+	fsmove.s 28(%a1),%fp1
+	fsmove.s 32(%a1),%fp2
+	fmove.x	%fp0,%fp3
+	fmove.x	%fp1,%fp4
+	fsmul.x	%fp6,%fp3
+	fsmul.x	%fp7,%fp4
+	fsmul.x	%fp5,%fp0
+	fsmul.x	%fp5,%fp1
+	fmove.s	%fp6,X_(%sp)
+	fsadd.x	%fp4,%fp3
+	fmove.s	%fp7,Y_(%sp)
+	fsadd.x	%fp3,%fp2
+	fmove.s	%fp0,24(%a0)
+	fmove.s	%fp1,28(%a0)
+	fmove.s	%fp2,32(%a0)
+	fsmove.s ARGS+16(%sp),%fp7              /* rows 0 and 1, times k */
+	fsmove.s (%a1),%fp0
+	fsmove.s 4(%a1),%fp1
+	fsmove.s 8(%a1),%fp2
+	fsmove.s 12(%a1),%fp3
+	fsmove.s 16(%a1),%fp4
+	fsmove.s 20(%a1),%fp5
+	fsmul.x	%fp7,%fp0
+	fsmul.x	%fp7,%fp1
+	fsmul.x	%fp7,%fp2
+	fsmul.x	%fp7,%fp3
+	fsmul.x	%fp7,%fp4
+	fsmul.x	%fp7,%fp5
+	fmove.x	%fp0,%fp6
+	fmove.x	%fp1,%fp7
+	fsmul.s	X_(%sp),%fp6
+	fsmul.s	Y_(%sp),%fp7
+	fsmul.s	SCALE(%a2),%fp0
+	fsmul.s	SCALE(%a2),%fp1
+	move.l	#0x26800000*2,%d3
+	small_	24
+	small_	28
+	fsadd.x	%fp7,%fp6
+	fmove.x	%fp3,%fp7
+	fsmul.s	X_(%sp),%fp7
+	fsmul.s	SCALE(%a2),%fp3
+	small_	32
+	fsadd.x	%fp6,%fp2
+	fmove.x	%fp4,%fp6
+	fsmul.s	Y_(%sp),%fp6
+	fsmul.s	SCALE(%a2),%fp4
+	move.w	#(16383-50)*2,%d2               /* TINY, too */
+	fsadd.x	%fp6,%fp7
+	fsadd.x	%fp7,%fp5
+	fmovem.x %fp0-%fp5,LONG(%sp)
+	small	0
+	small	1
+	small	2
+	small	3
+	small	4
+	small	5
+	fsmove.s 24(%a0),%fp6                   /* the middle of a pixel */
+	fsmove.s 28(%a0),%fp7
+	fsmul.s	#0x3f000000,%fp6
+	fsmul.s	#0x3f000000,%fp7
+	fsadd.x	%fp6,%fp0
+	fsadd.x	%fp7,%fp1
+	fsmove.s 32(%a0),%fp6
+	fsmove.s 24(%a0),%fp7
+	fsmul.s	#0x3f000000,%fp6
+	fsmul.s	ARGS+20(%sp),%fp7
+	fsadd.x	%fp6,%fp2
+	fsadd.x	%fp7,%fp3
+	fsmove.s 28(%a0),%fp6
+	fsmove.s 32(%a0),%fp7
+	fsmul.s	ARGS+20(%sp),%fp6
+	fsmul.s	ARGS+20(%sp),%fp7
+	fmove.s	%fp0,(%a0)
+	fsadd.x	%fp6,%fp4
+	fsadd.x	%fp7,%fp5
+	fmove.s	%fp1,4(%a0)
+	fmove.s	%fp2,8(%a0)
+	fmove.s	%fp3,12(%a0)
+	fmove.s	%fp4,16(%a0)
+	fmove.s	%fp5,20(%a0)
+	depth	0,0,2,4,2,%fp4,%fp5
+	depth	8,4,6,0,6,%fp6,%fp7
+	movem.l	W_(%sp),%d0-%d3
+	cmp.l	%d1,%d0
+	ble	1f
+	move.l	%d1,%d0
+1:	cmp.l	%d2,%d0
+	ble	1f
+	move.l	%d2,%d0
+1:	cmp.l	%d3,%d0
+	ble	1f
+	move.l	%d3,%d0
+1:	cmp.l	#0x3e800000,%d0                 /* DAT_NEAR */
+	ble	.Lbehind
+	move.l	%d0,52(%a0)
+	place	0,0,2,%fp4
+	place	8,4,2,%fp5
+	place	16,4,6,%fp6
+	place	24,0,6,%fp7
+	move.l	#0x7fffffff,%d3
+	move.l	%d3,%d4
+	move.l	#0x80000001,%d5
+	move.l	%d5,%d6
+	widen	0
+	widen	8
+	widen	16
+	widen	24
+	order	%d3,%d7
+	order	%d4,%d7
+	order	%d5,%d7
+	order	%d6,%d7
+	movem.l	%d3-%d6,36(%a0)
+	moveq	#1,%d0
+.Ltold:	lea	LONG+72(%sp),%sp
+	move.l	(%sp)+,%a2
+	fmovem.x (%sp)+,%fp2-%fp7
+	movem.l	(%sp)+,%d2-%d7
+	rts
+.Lbehind:
+	moveq	#0,%d0
+	bra	.Ltold
