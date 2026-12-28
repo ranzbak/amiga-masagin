@@ -157,7 +157,7 @@ static void feed_end(int planes)
 	cut_n = 0;
 }
 
-static void reach(View *v, f32 x, f32 y, f32 w)
+INLINE void reach(View *v, f32 x, f32 y, f32 w)
 {
 	const f32 a = 1 / w;
 	x *= a; y *= a;
@@ -172,17 +172,19 @@ static int view(View *v, const State *s, const DatMesh *me, int down)
 {
 	const f32 g = FF(me->scale), k = draw_w * (PIX / 640.f), x = FF(me->ox) - s->px, y = FF(me->oy) - s->py;
 	f32 *const m = v->m, *const c = v->corner;
-	int i;
+	int i, flat;
 	for (i = 0; i < 9; i++) m[i] = s->m[i] * (i < 6 ? k : 1);
 	for (i = 0; i < 9; i += 3) { m[i + 2] += m[i] * x + m[i + 1] * y; m[i] *= g; m[i + 1] *= g; }
 	for (i = 0; i < 9; i++) if (abs_(m[i]) < TINY) m[i] = 0;
+	flat = !m[6] && !m[7] && m[8] == 1;                                             /* nothing to divide by */
+	v->x0 = v->y0 = v->near = 1e30f; v->x1 = v->y1 = -1e30f; v->cut = 0;
 	for (i = 0; i < 3; i++) { m[i] += .5f * m[6 + i]; m[3 + i] += (down + .5f) * m[6 + i]; }        /* .5: they are cut off, not rounded */
 	for (i = 0; i < 12; i += 3) {                                                   /* the corners of the box, one after the other */
 		const f32 bx = F16(me->box[i == 3 || i == 6 ? 2 : 0]), by = F16(me->box[i > 3 ? 3 : 1]);
-		c[i] = m[0] * bx + m[1] * by + m[2]; c[i + 1] = m[3] * bx + m[4] * by + m[5]; c[i + 2] = m[6] * bx + m[7] * by + m[8];
+		c[i] = m[0] * bx + m[1] * by + m[2]; c[i + 1] = m[3] * bx + m[4] * by + m[5];
+		if (flat) { c[i + 2] = 1; reach(v, c[i], c[i + 1], 1); } else c[i + 2] = m[6] * bx + m[7] * by + m[8];
 	}
-	v->x0 = v->y0 = v->near = 1e30f; v->x1 = v->y1 = -1e30f; v->cut = 0;
-	for (i = 0; i < 12; i += 3) {
+	if (!flat) for (i = 0; i < 12; i += 3) {
 		const f32 *const p = c + i, *const q = c + (i == 9 ? 0 : i + 3);
 		if (p[2] > DAT_NEAR) reach(v, p[0], p[1], p[2]); else v->cut = 1 << P_NEAR;
 		if ((p[2] > DAT_NEAR) != (q[2] > DAT_NEAR)) {
