@@ -36,6 +36,13 @@ test-machine: tools/machine_test.c $(wildcard src/*.h) | build
 	gcc -g -O1 -fsanitize=address,undefined -fno-sanitize-recover $(WARN) -Wno-parentheses -Wno-unused-function $< -lm -o build/machine_test
 	build/machine_test
 
+# how long a write to the Toccata takes on the board
+TocTest: build/toctest.elf
+	$(NEAR)
+	$(TOOLS)/elf2hunk $< $@ > /dev/null
+build/toctest.elf: tools/toctest/toctest.c | build
+	$(CROSS)gcc -m68040 -mhard-float -Os -nostdlib -fomit-frame-pointer -fsingle-precision-constant $(WARN) -Wno-volatile-register-var -Wno-array-bounds -Wl,--emit-relocs,-Ttext=0 $< -o $@
+
 build:
 	mkdir -p $@
 

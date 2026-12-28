@@ -15,6 +15,8 @@ Ways:
 
 `PAULA` costs 0.0 % today, at 22 kHz and 8 bits.
 
+The measurement: `make TocTest` (`tools/toctest/toctest.c`), on the board `TocTest` in a Shell, no sound playing.
+
 ## Acceptance
 `the sound takes` of `STATS` at most 7 % on the board with way 1 or 2, at most 1 % with 3, and the sound as before.
 
