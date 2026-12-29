@@ -126,7 +126,7 @@ Drawing and copying are both about 5 % shorter. Why was not looked into: the cop
 
 Read from Paul's photo, night of 2026-12-29. p9s3 was loaded at 00:37 (word of the session that builds the images; p9s1 without Turbo chip RAM). The program is presumably 8c19dc5: no newer one was sent
 to the board, the photo does not show it. **21.7** pictures a second / 22.2 / 23.9, page flip 0.1. **This is what later AGA runs are compared with.** No shape left out for want of room, no crash.
-Plain writes 5.9 MB/s; 64 bytes not in the cache 1281 and 1310 ns to read, 1829 to write. Sound read in 37.2 s, decoded in 24.5. "The sound takes 0.0 % of the processor": with the OS off that is not measured properly, as before.
+Plain writes 5.9 MB/s; 64 bytes not in the cache 1281 and 1310 ns to read, 1829 to write. Sound read in 37.2 s, decoded in 24.5. "The sound takes 0.0 % of the processor", as in the earlier run with Paula (M05).
 Run 3 (a0ff4ea, p8a) had 18.0 / 31.8 / 23.7: 30 % less drawing, by the newer program and the newer core together. The copy is the larger half now, and M06, M24 and M25 do nothing for it.
 
 | scene | |
