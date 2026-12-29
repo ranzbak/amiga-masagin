@@ -121,3 +121,29 @@ Drawing and copying are both about 5 % shorter. Why was not looked into: the cop
 | alienvisit | 15.8 / 46.5 / 16.4 |
 | showdown | 9.3 / 84.3 / 22.1 |
 | credits | 56.7 / 4.9 / 12.2 |
+
+## The whole demo in AGA, 320x180, Paula, OS off, with blur, core p9s3
+
+Read from Paul's photo, night of 2026-12-29. p9s3 was loaded at 00:37 (word of the session that builds the images; p9s1 without Turbo chip RAM). The program is presumably 8c19dc5: no newer one was sent
+to the board, the photo does not show it. **21.7** pictures a second / 22.2 / 23.9, page flip 0.1. **This is what later AGA runs are compared with.** No shape left out for want of room, no crash.
+Plain writes 5.9 MB/s; 64 bytes not in the cache 1281 and 1310 ns to read, 1829 to write. Sound read in 37.2 s, decoded in 24.5. "The sound takes 0.0 % of the processor": with the OS off that is not measured properly, as before.
+Run 3 (a0ff4ea, p8a) had 18.0 / 31.8 / 23.7: 30 % less drawing, by the newer program and the newer core together. The copy is the larger half now, and M06, M24 and M25 do nothing for it.
+
+| scene | |
+|---|---|
+| flutepart | 27.8 / 15.3 / 20.5 |
+| bellydub | 23.2 / 21.8 / 21.3 |
+| mysticdub | 12.0 / 55.8 / 27.2 |
+| stallingangle | 25.0 / 14.2 / 25.7 |
+| sidrevival | 17.7 / 29.9 / 26.4 |
+| betterland | 25.9 / 15.5 / 23.0 |
+| sugarfairy | 19.0 / 29.4 / 23.1 |
+| itsallright | 37.3 / 5.8 / 20.9 |
+| eternalhappiness | 17.5 / 31.6 / 25.5 |
+| turbulences | 13.9 / 33.2 / 38.0 |
+| aurevoir | 17.7 / 29.5 / 27.0 |
+| readysteadygo | 20.8 / 24.2 / 24.0 |
+| evolution | 10.9 / 64.4 / 27.6 |
+| alienvisit | 18.8 / 30.1 / 23.0 |
+| showdown | 13.3 / 42.3 / 33.0 |
+| credits | 44.4 / 3.6 / 18.5 |
