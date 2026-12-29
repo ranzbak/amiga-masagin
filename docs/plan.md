@@ -647,8 +647,8 @@ Fonts are settled (`docs/notes/notes-fonts.md`): all scene text is already shape
    movement and music, and `tools/engine.py` re-implements their engine from their source.
    *Recommendation:* keep the repository private and release nothing until paniq and chaos have agreed in
    writing; ask them now, the work does not have to wait.
-   *Decided by Paul, 2026-12-29:* the code is public, https://github.com/ranzbak/amiga-masagin . The data, the music and packages
-   that hold them stay out of it until the authors have agreed.
+   *Decided by Paul, 2026-12-29:* the code is public, https://github.com/ranzbak/amiga-masagin . The recommendation
+   still holds for the data, the music and packages with them: they are not in it.
 2. **Start-up of about 40 s and 100-120 MB of fast RAM** [E]. *Recommendation:* accept it; a progress line shows
    during loading. Decoding while playing would save about 13 s and 84 MB and can follow if the wait annoys.
 3. **Blur.** With 4 copies it costs an estimated 5-20 % of the frame rate. *Recommendation:* on by default,
